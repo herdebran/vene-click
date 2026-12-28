@@ -1,0 +1,8 @@
+{
+  "dialect": "mysql",
+  "schema": "./src/db/schema.ts",
+  "dbCredentials": {
+    "url": "mysql://root:1234@localhost:3306/veneaunclicdb"
+	
+  }
+}
