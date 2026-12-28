@@ -1,26 +1,7 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: credigest_postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: app_db
-    ports:
-      - "5432:5432"
-    volumes:
-      - credigest_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d app_db"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   mariadb:
     image: mariadb:11.4
     container_name: credigest_mariadb
-    profiles: ["mariadb"]
     restart: unless-stopped
     environment:
       MARIADB_ROOT_PASSWORD: rootpassword
@@ -32,8 +13,11 @@ services:
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
       - credigest_mariadbdata:/var/lib/mysql
-      - ./db/mariadb.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
 volumes:
-  credigest_pgdata:
   credigest_mariadbdata:

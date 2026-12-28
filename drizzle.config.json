@@ -2,7 +2,7 @@
   "dialect": "mysql",
   "schema": "./src/db/schema.ts",
   "dbCredentials": {
-    "url": "mysql://root:1234@localhost:3306/veneaunclicdb"
+    "url": "mysql://credigest:credigest_password@127.0.0.1:3306/app_db"
 	
   }
 }

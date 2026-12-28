@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { users, creditLines, clients, credits, installments, payments } from "@/db/schema";
+import { users, creditLines, creditLineProducts, clients, credits, installments, payments } from "@/db/schema";
 import { hashPassword } from "./auth";
 import { buildSchedule } from "./finance";
 import { eq, inArray } from "drizzle-orm";
@@ -40,14 +40,22 @@ export async function ensureSeed() {
       { name: "Crédito Bolívares VES", description: "Línea en bolívares con ajuste por inflación.", currency: "VES", annualRate: "36.0000", monthlyRate: "2.5950", penaltyDailyRate: "0.2000", dueDay: 10, graceDays: 5, minAmount: "5000.00", maxAmount: "500000.00", minTerm: 3, maxTerm: 24, isActive: true },
       { name: "Crédito Pesos ARS", description: "Financiación en pesos argentinos para compras.", currency: "ARS", annualRate: "48.0000", monthlyRate: "3.2740", penaltyDailyRate: "0.2500", dueDay: 15, graceDays: 3, minAmount: "50000.00", maxAmount: "3000000.00", minTerm: 3, maxTerm: 18, isActive: true },
       { name: "Crédito Premium USD", description: "Tasa preferencial para clientes con historial.", currency: "USD", annualRate: "15.0000", monthlyRate: "1.1710", penaltyDailyRate: "0.1000", dueDay: 1, graceDays: 5, minAmount: "1000.00", maxAmount: "50000.00", minTerm: 6, maxTerm: 60, isActive: true },
+      { name: "Financiación de celulares USD", productType: "product", description: "Financiación de teléfonos con precio fijo por producto.", currency: "USD", annualRate: "18.0000", monthlyRate: "1.3888", penaltyDailyRate: "0.1500", dueDay: 5, graceDays: 3, minAmount: "100.00", maxAmount: "10000.00", minTerm: 3, maxTerm: 24, isActive: true },
+      { name: "Préstamo Quincenal USD", description: "Cuotas con vencimiento los días 15 y fin de mes.", currency: "USD", repaymentFrequency: "biweekly", firstDueMinimumDays: 15, annualRate: "24.0000", monthlyRate: "1.8090", penaltyDailyRate: "0.1500", dueDay: 10, graceDays: 3, minAmount: "200.00", maxAmount: "15000.00", minTerm: 3, maxTerm: 24, isActive: true },
     ]);
 
     const lines = await db.select().from(creditLines).where(
-      inArray(creditLines.name, ["Crédito Personal USD", "Crédito Bolívares VES", "Crédito Pesos ARS", "Crédito Premium USD"])
+      inArray(creditLines.name, ["Crédito Personal USD", "Crédito Bolívares VES", "Crédito Pesos ARS", "Crédito Premium USD", "Financiación de celulares USD", "Préstamo Quincenal USD"])
     );
     const line0 = lines.find(l => l.name === "Crédito Personal USD")!;
     const line1 = lines.find(l => l.name === "Crédito Bolívares VES")!;
     const line2 = lines.find(l => l.name === "Crédito Pesos ARS")!;
+    const phoneLine = lines.find(l => l.name === "Financiación de celulares USD")!;
+    await db.insert(creditLineProducts).values([
+      { creditLineId: phoneLine.id, name: "Smartphone gama media", description: "128 GB de almacenamiento.", price: "450.00" },
+      { creditLineId: phoneLine.id, name: "Smartphone gama alta", description: "256 GB de almacenamiento.", price: "900.00" },
+      { creditLineId: phoneLine.id, name: "Teléfono plegable", description: "Modelo plegable con 256 GB.", price: "1450.00" },
+    ]);
 
     // 5. Insertar clientes
     await db.insert(clients).values([
@@ -71,7 +79,10 @@ export async function ensureSeed() {
       clientId: client0.id, creditLineId: line0.id,
       requestedAmount: "3000.00", approvedAmount: "3000.00", termMonths: 12,
       status: "activo", currencySnapshot: line0.currency, annualRateSnapshot: line0.annualRate,
-      penaltyDailySnapshot: line0.penaltyDailyRate, dueDaySnapshot: line0.dueDay, startDate: start,
+      monthlyRateSnapshot: line0.monthlyRate,
+      penaltyDailySnapshot: line0.penaltyDailyRate, dueDaySnapshot: line0.dueDay,
+      repaymentFrequencySnapshot: line0.repaymentFrequency,
+      firstDueMinimumDaysSnapshot: line0.firstDueMinimumDays, graceDaysSnapshot: line0.graceDays, startDate: start,
     });
 
     const cred = (await db.select().from(credits).where(eq(credits.clientId, client0.id)))[0];
@@ -81,6 +92,7 @@ export async function ensureSeed() {
       creditId: cred.id, number: s.number, dueDate: s.dueDate,
       principal: String(s.principal), interest: String(s.interest), total: String(s.total),
       penalty: "0.00", paidAmount: idx < 2 ? String(s.total) : "0.00",
+      basePaidAmount: idx < 2 ? String(s.total) : "0.00",
       status: idx < 2 ? "pagada" : idx === 2 ? "vencida" : "pendiente",
       paidDate: idx < 2 ? s.dueDate : null,
     }));
@@ -90,8 +102,8 @@ export async function ensureSeed() {
     const insertedInst = await db.select().from(installments).where(eq(installments.creditId, cred.id));
     
     await db.insert(payments).values([
-      { installmentId: insertedInst[0].id, creditId: cred.id, amount: String(sched[0].total), method: "transferencia", notes: "Pago demo" },
-      { installmentId: insertedInst[1].id, creditId: cred.id, amount: String(sched[1].total), method: "debito", notes: "Pago demo" },
+      { installmentId: insertedInst[0].id, creditId: cred.id, amount: String(sched[0].total), installmentApplied: String(sched[0].total), method: "transferencia", notes: "Pago demo" },
+      { installmentId: insertedInst[1].id, creditId: cred.id, amount: String(sched[1].total), installmentApplied: String(sched[1].total), method: "debito", notes: "Pago demo" },
     ]);
 
     // 7. Solicitud pendiente (Lucía Fernández)
@@ -99,7 +111,10 @@ export async function ensureSeed() {
       clientId: client1.id, creditLineId: line1.id,
       requestedAmount: "80000.00", termMonths: 12, status: "pendiente",
       currencySnapshot: "VES", annualRateSnapshot: "36.0000",
-      penaltyDailySnapshot: "0.2000", dueDaySnapshot: 10,
+      monthlyRateSnapshot: line1.monthlyRate,
+      penaltyDailySnapshot: "0.2000", dueDaySnapshot: line1.dueDay,
+      repaymentFrequencySnapshot: line1.repaymentFrequency,
+      firstDueMinimumDaysSnapshot: line1.firstDueMinimumDays, graceDaysSnapshot: line1.graceDays,
       notes: "Solicita para equipamiento de local",
     });
 
@@ -109,7 +124,10 @@ export async function ensureSeed() {
       clientId: client3.id, creditLineId: line2.id,
       requestedAmount: "600000.00", approvedAmount: "600000.00", termMonths: 12,
       status: "activo", currencySnapshot: line2.currency, annualRateSnapshot: line2.annualRate,
-      penaltyDailySnapshot: line2.penaltyDailyRate, dueDaySnapshot: line2.dueDay, startDate: start2,
+      monthlyRateSnapshot: line2.monthlyRate,
+      penaltyDailySnapshot: line2.penaltyDailyRate, dueDaySnapshot: line2.dueDay,
+      repaymentFrequencySnapshot: line2.repaymentFrequency,
+      firstDueMinimumDaysSnapshot: line2.firstDueMinimumDays, graceDaysSnapshot: line2.graceDays, startDate: start2,
     });
 
     const cred2 = (await db.select().from(credits).where(eq(credits.clientId, client3.id)))[0];
@@ -119,6 +137,7 @@ export async function ensureSeed() {
       creditId: cred2.id, number: s.number, dueDate: s.dueDate,
       principal: String(s.principal), interest: String(s.interest), total: String(s.total),
       penalty: "0.00", paidAmount: idx === 0 ? String(s.total) : "0.00",
+      basePaidAmount: idx === 0 ? String(s.total) : "0.00",
       status: idx === 0 ? "pagada" : "pendiente", paidDate: idx === 0 ? s.dueDate : null,
     })));
 

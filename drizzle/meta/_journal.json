@@ -8,6 +8,34 @@
       "when": 1797604374857,
       "tag": "0000_elite_firedrake",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1798472386802,
+      "tag": "0001_add_credit_line_products",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1798474057710,
+      "tag": "0002_configurable_repayment_and_penalties",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1798474540086,
+      "tag": "0003_monthly_rate_snapshot",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1798475657279,
+      "tag": "0004_separate_credit_applications",
+      "breakpoints": true
     }
   ]
 }

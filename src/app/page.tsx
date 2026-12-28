@@ -5,19 +5,22 @@ import {
   X, Check, AlertTriangle, Clock, DollarSign, TrendingUp, Wallet, FileText, ChevronRight,
   Trash2, Pencil, Eye, Banknote, CalendarDays, ShieldCheck, User, Sparkles, ArrowRight,
   CircleDollarSign, BadgeCheck, XCircle, Phone, Mail, MapPin, IdCard, Percent, CalendarClock,
-  PiggyBank, History, Menu
+  PiggyBank, History, Menu, Smartphone
 } from "lucide-react";
-import { fmtMoney, fmtDate, CURRENCIES, calcInstallment, buildSchedule, daysOverdue, calcPenalty } from "@/lib/finance";
+import { fmtMoney, fmtDate, CURRENCIES, buildSchedule } from "@/lib/finance";
 
 // ─── Tipos ───
 type User = { id: number; email: string; fullName: string; role: string; dni: string | null };
-type Line = { id: number; name: string; description: string | null; currency: string; annualRate: string; monthlyRate: string; penaltyDailyRate: string; dueDay: number; graceDays: number; minAmount: string; maxAmount: string; minTerm: number; maxTerm: number; isActive: boolean };
+type Product = { id?: number; creditLineId?: number; name: string; description: string | null; price: string; isActive?: boolean };
+type Line = { id: number; name: string; productType: "cash" | "product"; products: Product[]; repaymentFrequency: "monthly" | "biweekly"; firstDueMinimumDays: number; description: string | null; currency: string; annualRate: string; monthlyRate: string; penaltyDailyRate: string; dueDay: number; graceDays: number; minAmount: string; maxAmount: string; minTerm: number; maxTerm: number; isActive: boolean };
 type Client = { id: number; dni: string; firstName: string; lastName: string; email: string; phone: string; address: string | null; rif: string | null };
-type Credit = { id: number; clientId: number; creditLineId: number; requestedAmount: string; approvedAmount: string | null; termMonths: number; status: string; currencySnapshot: string; annualRateSnapshot: string; penaltyDailySnapshot: string; dueDaySnapshot: number; startDate: string | null; notes: string | null; client: Client | null; line: Line | null };
-type Inst = { id: number; creditId: number; number: number; dueDate: string; principal: string; interest: string; total: string; penalty: string; paidAmount: string; status: string; paidDate: string | null; credit: Credit | null; client: Client | null; daysOverdue: number; computedPenalty: number; effectiveStatus: string };
+type Credit = { id: number; clientId: number; creditLineId: number; productId: number | null; productNameSnapshot: string | null; productPriceSnapshot: string | null; requestedAmount: string; approvedAmount: string | null; termMonths: number; status: string; currencySnapshot: string; annualRateSnapshot: string; monthlyRateSnapshot: string; penaltyDailySnapshot: string; dueDaySnapshot: number; repaymentFrequencySnapshot: "monthly" | "biweekly"; firstDueMinimumDaysSnapshot: number; graceDaysSnapshot: number; startDate: string | null; notes: string | null; client: Client | null; line: Line | null };
+type Application = { id: number; applicantUserId: number | null; submittedByUserId: number | null; applicantEmail: string; dni: string; firstName: string; lastName: string; phone: string; address: string | null; rif: string | null; creditLineId: number; productId: number | null; productNameSnapshot: string | null; productPriceSnapshot: string | null; requestedAmount: string; requestedTerm: number; currencySnapshot: string; annualRateSnapshot: string; monthlyRateSnapshot: string; penaltyDailySnapshot: string; dueDaySnapshot: number; repaymentFrequencySnapshot: "monthly" | "biweekly"; firstDueMinimumDaysSnapshot: number; graceDaysSnapshot: number; minAmountSnapshot: string; maxAmountSnapshot: string; minTermSnapshot: number; maxTermSnapshot: number; status: "pendiente" | "aceptada" | "rechazada"; approvedProductId: number | null; approvedProductNameSnapshot: string | null; approvedProductPriceSnapshot: string | null; approvedAmount: string | null; approvedTerm: number | null; creditId: number | null; reviewNotes?: string | null; reviewedBy?: number | null; reviewedAt: string | null; notes: string | null; createdAt: string; updatedAt: string; line: Line | null };
+type PaymentRecord = { id: number; paymentBatchId: string | null; amount: string; installmentApplied: string; penaltyApplied: string; penaltyForgiven: string; method: string; notes: string | null; createdBy: number | null; paidAt: string };
+type Inst = { id: number; creditId: number; number: number; dueDate: string; principal: string; interest: string; total: string; penalty: string; paidAmount: string; basePaidAmount: string; penaltyPaidAmount: string; penaltyForgivenAmount: string; status: string; paidDate: string | null; credit: Credit | null; client: Client | null; daysOverdue: number; computedPenalty: number; baseBalance: number; totalBalance: number; effectiveStatus: string; paymentHistory: PaymentRecord[] };
 type Stats = { totalCredits: number; active: number; pending: number; totalClients: number; totalLines: number; overdueCount: number; totalMora: number; collected: number; pendingTotal: number; byCurrency: Record<string, { count: number; amount: number }>; totalPayments: number };
 
-type View = "dashboard" | "lineas" | "clientes" | "creditos" | "cuotas" | "simulador";
+type View = "dashboard" | "solicitudes" | "lineas" | "clientes" | "creditos" | "cuotas" | "simulador";
 
 const STATUS_BADGE: Record<string, string> = {
   pendiente: "badge-amber", aprobado: "badge-blue", activo: "badge-green", rechazado: "badge-red", cancelado: "badge-slate",
@@ -26,6 +29,9 @@ const STATUS_BADGE: Record<string, string> = {
 const STATUS_LABEL: Record<string, string> = {
   pendiente: "Pendiente", aprobado: "Aprobado", activo: "Activo", rechazado: "Rechazado", cancelado: "Cancelado",
   pagada: "Pagada", vencida: "Vencida", parcial: "Parcial",
+};
+const APPLICATION_STATUS_LABEL: Record<Application["status"], string> = {
+  pendiente: "Pendiente", aceptada: "Aceptada", rechazada: "Rechazada",
 };
 
 function Badge({ s }: { s: string }) {
@@ -67,6 +73,7 @@ export default function Home() {
   const [view, setView] = useState<View>("dashboard");
   const [lines, setLines] = useState<Line[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
+  const [applications, setApplications] = useState<Application[]>([]);
   const [credits, setCredits] = useState<Credit[]>([]);
   const [insts, setInsts] = useState<Inst[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -77,10 +84,12 @@ export default function Home() {
 
   const [lineModal, setLineModal] = useState<Line | null | "new" | null>(null);
   const [clientModal, setClientModal] = useState<Client | null | "new" | null>(null);
-  const [creditModal, setCreditModal] = useState(false);
+  const [applicationModal, setApplicationModal] = useState(false);
+  const [reviewApplication, setReviewApplication] = useState<Application | null>(null);
   const [detailCredit, setDetailCredit] = useState<Credit | null>(null);
   const [payInst, setPayInst] = useState<Inst | null>(null);
   const [creditFilter, setCreditFilter] = useState("todos");
+  const [applicationFilter, setApplicationFilter] = useState("todas");
   const [instFilter, setInstFilter] = useState("todas");
 
   // 2. DERIVADOS Y HELPERS
@@ -91,50 +100,34 @@ export default function Home() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [l, c, cr, ins, d] = await Promise.all([
+      const [l, c, appResponse, cr, ins, d] = await Promise.all([
         fetch("/api/credit-lines").then((r) => r.json()),
         fetch("/api/clients").then((r) => r.json()),
+        fetch("/api/credit-applications").then((r) => r.json()),
         fetch("/api/credits").then((r) => r.json()),
         fetch("/api/installments").then((r) => r.json()),
         fetch("/api/dashboard").then((r) => r.json()),
       ]);
-      setLines(l.lines || []); setClients(c.clients || []); setCredits(cr.credits || []);
+      setLines(l.lines || []); setClients(c.clients || []); setApplications(appResponse.applications || []); setCredits(cr.credits || []);
       setInsts(ins.installments || []); setStats(d.stats || null);
     } catch { showToast("Error cargando datos", false); }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    fetch("/api/auth/me").then((r) => r.json()).then((d) => { setUser(d.user); setAuthLoading(false); }).catch(() => setAuthLoading(false));
-  }, []);
-  
-  useEffect(() => { if (user) loadAll(); }, [user, loadAll]);
+    fetch("/api/auth/me").then((r) => r.json()).then(async (d) => {
+      setUser(d.user);
+      if (d.user) await loadAll();
+      setAuthLoading(false);
+    }).catch(() => setAuthLoading(false));
+  }, [loadAll]);
 
   const logout = async () => { await fetch("/api/auth/logout", { method: "POST" }); setUser(null); setView("dashboard"); };
 
-  const approveCredit = async (cred: Credit) => {
-    const prev = credits;
-    setCredits((cs) => cs.map((c) => (c.id === cred.id ? { ...c, status: "activo", approvedAmount: c.requestedAmount } : c)));
-    const r = await fetch("/api/credits", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cred.id, action: "approve" }) });
-    if (r.ok) { showToast("Crédito aprobado y cuotas generadas"); loadAll(); }
-    else { setCredits(prev); showToast("No se pudo aprobar", false); }
-  };
-
-  const rejectCredit = async (cred: Credit) => {
-    const prev = credits;
-    setCredits((cs) => cs.map((c) => (c.id === cred.id ? { ...c, status: "rechazado" } : c)));
-    const r = await fetch("/api/credits", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cred.id, action: "reject" }) });
-    if (r.ok) { showToast("Solicitud rechazada"); loadAll(); } else { setCredits(prev); showToast("Error", false); }
-  };
-
-  const registerPayment = async (inst: Inst, amount: number, method: string) => {
-    const prev = insts;
-    const newPaid = Number(inst.paidAmount) + amount;
-    const total = Number(inst.total) + inst.computedPenalty;
-    setInsts((arr) => arr.map((i) => (i.id === inst.id ? { ...i, paidAmount: String(newPaid), status: newPaid >= total ? "pagada" : "parcial", effectiveStatus: newPaid >= total ? "pagada" : "parcial" } : i)));
-    const r = await fetch("/api/installments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ installmentId: inst.id, amount, method }) });
-    if (r.ok) { showToast("Pago registrado correctamente"); setPayInst(null); loadAll(); }
-    else { setInsts(prev); showToast("No se pudo registrar el pago", false); }
+  const registerPayment = async (inst: Inst, amount: number, method: string, penaltyForgiven: number, notes: string) => {
+    const r = await fetch("/api/installments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ installmentId: inst.id, amount, method, penaltyForgiven, notes }) });
+    if (r.ok) { showToast("Pago y asignaciones registrados correctamente"); setPayInst(null); loadAll(); }
+    else { const result = await r.json().catch(() => ({})); showToast(result.error || "No se pudo registrar el pago", false); }
   };
 
   // 4. MEMOS (¡DEBEN IR ANTES DE CUALQUIER RETURN!)
@@ -144,6 +137,16 @@ export default function Home() {
     if (search) { const q = search.toLowerCase(); arr = arr.filter((c) => (c.client?.firstName + " " + c.client?.lastName + " " + c.client?.dni).toLowerCase().includes(q)); }
     return arr;
   }, [credits, creditFilter, search]);
+
+  const filteredApplications = useMemo(() => {
+    let arr = applications;
+    if (applicationFilter !== "todas") arr = arr.filter((application) => application.status === applicationFilter);
+    if (search) {
+      const query = search.toLowerCase();
+      arr = arr.filter((application) => `${application.firstName} ${application.lastName} ${application.dni} ${application.applicantEmail}`.toLowerCase().includes(query));
+    }
+    return arr;
+  }, [applications, applicationFilter, search]);
 
   const filteredInsts = useMemo(() => {
     let arr = insts;
@@ -162,6 +165,7 @@ export default function Home() {
 
   const navItems: { id: View; label: string; icon: any; asesorOnly?: boolean }[] = [
     { id: "dashboard" as View, label: "Panel", icon: LayoutDashboard },
+    { id: "solicitudes" as View, label: "Solicitudes", icon: FileText },
     { id: "creditos" as View, label: "Créditos", icon: CreditCard },
     { id: "cuotas" as View, label: "Cuotas y Mora", icon: Receipt },
     { id: "simulador" as View, label: "Simulador", icon: Calculator },
@@ -171,7 +175,7 @@ export default function Home() {
 
   // 5. RETURNS CONDICIONALES (Después de todos los hooks)
   if (authLoading) return <div className="flex min-h-screen items-center justify-center bg-slate-100"><div className="text-center"><div className="mx-auto mb-4 flex h-14 w-14 animate-pulse-soft items-center justify-center rounded-2xl bg-teal-700 text-white"><Landmark size={28} /></div><p className="text-sm font-semibold text-slate-500">Cargando CrediGest…</p></div></div>;
-  if (!user) return <AuthScreen onLogin={setUser} />;
+  if (!user) return <AuthScreen onLogin={(authenticatedUser) => { setUser(authenticatedUser); void loadAll(); }} />;
 
   // 6. RENDER PRINCIPAL
   return (
@@ -185,7 +189,7 @@ export default function Home() {
           {navItems.map((n) => (
             <button key={n.id} onClick={() => setView(n.id)} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition-all ${view === n.id ? "bg-teal-500/15 text-teal-300 shadow-inner" : "text-slate-300 hover:bg-white/5 hover:text-white"}`}>
               <n.icon size={19} />{n.label}
-              {n.id === "creditos" && stats && stats.pending > 0 && <span className="ml-auto rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-extrabold text-amber-950">{stats.pending}</span>}
+              {n.id === "solicitudes" && stats && stats.pending > 0 && <span className="ml-auto rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-extrabold text-amber-950">{stats.pending}</span>}
               {n.id === "cuotas" && stats && stats.overdueCount > 0 && <span className="ml-auto rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-extrabold text-white">{stats.overdueCount}</span>}
             </button>
           ))}
@@ -212,7 +216,7 @@ export default function Home() {
               <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por nombre o DNI…" className="input !py-2.5 !pl-9 !rounded-xl" />
             </div>
-            <button onClick={() => setCreditModal(true)} className="btn-primary !px-4 !py-2.5"><Plus size={17} /><span className="hidden sm:inline">Nuevo crédito</span><span className="sm:hidden">Nuevo</span></button>
+            <button onClick={() => setApplicationModal(true)} className="btn-primary !px-4 !py-2.5"><Plus size={17} /><span className="hidden sm:inline">Nueva solicitud</span><span className="sm:hidden">Solicitar</span></button>
           </div>
           {mobileMenu && (
             <div className="animate-fade-in border-t border-slate-100 px-4 py-3 lg:hidden">
@@ -229,10 +233,11 @@ export default function Home() {
           {loading ? <Skeleton /> : (
             <>
               {view === "dashboard" && <Dashboard stats={stats} credits={credits} insts={insts} isAsesor={isAsesor} go={setView} onDetail={setDetailCredit} onPay={setPayInst} />}
+              {view === "solicitudes" && <ApplicationsView applications={filteredApplications} filter={applicationFilter} setFilter={setApplicationFilter} search="" isAsesor={isAsesor} onReview={setReviewApplication} onNew={() => setApplicationModal(true)} />}
               {view === "lineas" && <LinesView lines={lines} onEdit={setLineModal} onDelete={async (id: number) => { await fetch("/api/credit-lines", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }); showToast("Línea eliminada"); loadAll(); }} onNew={() => setLineModal("new")} />}
               {view === "clientes" && <ClientsView clients={filteredClients} onEdit={setClientModal} onDelete={async (id: number) => { await fetch("/api/clients", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }); showToast("Cliente eliminado"); loadAll(); }} onNew={() => setClientModal("new")} />}
-              {view === "creditos" && <CreditsView credits={filteredCredits} filter={creditFilter} setFilter={setCreditFilter} isAsesor={isAsesor} onDetail={setDetailCredit} onApprove={approveCredit} onReject={rejectCredit} onNew={() => setCreditModal(true)} />}
-              {view === "cuotas" && <InstallmentsView insts={filteredInsts} filter={instFilter} setFilter={setInstFilter} onPay={setPayInst} />}
+              {view === "creditos" && <CreditsView credits={filteredCredits} filter={creditFilter} setFilter={setCreditFilter} onDetail={setDetailCredit} onNew={() => setApplicationModal(true)} />}
+              {view === "cuotas" && <InstallmentsView insts={filteredInsts} filter={instFilter} setFilter={setInstFilter} onPay={setPayInst} isAsesor={isAsesor} />}
               {view === "simulador" && <Simulator lines={lines} />}
             </>
           )}
@@ -251,22 +256,28 @@ export default function Home() {
         </div>
       </nav>
 
-      <LineModal data={lineModal} onClose={() => setLineModal(null)} onSave={async (payload: any) => {
+      <LineModal key={lineModal === "new" ? "new" : lineModal?.id ?? "closed"} data={lineModal} onClose={() => setLineModal(null)} onSave={async (payload: any) => {
         const method = lineModal === "new" ? "POST" : "PUT";
         const r = await fetch("/api/credit-lines", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         if (r.ok) { showToast(lineModal === "new" ? "Línea creada" : "Línea actualizada"); setLineModal(null); loadAll(); } else showToast("Error al guardar", false);
       }} />
-      <ClientModal data={clientModal} onClose={() => setClientModal(null)} onSave={async (payload: any) => {
+      <ClientModal key={clientModal === "new" ? "new" : clientModal?.id ?? "closed"} data={clientModal} onClose={() => setClientModal(null)} onSave={async (payload: any) => {
         const method = clientModal === "new" ? "POST" : "PUT";
         const r = await fetch("/api/clients", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         if (r.ok) { showToast(clientModal === "new" ? "Cliente creado" : "Cliente actualizado"); setClientModal(null); loadAll(); } else showToast("Error al guardar", false);
       }} />
-      <CreditModal open={creditModal} onClose={() => setCreditModal(false)} lines={lines} clients={clients} isAsesor={isAsesor} user={user} onSave={async (payload: any) => {
-        const r = await fetch("/api/credits", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        if (r.ok) { showToast("Solicitud enviada correctamente"); setCreditModal(false); loadAll(); setView("creditos"); } else { const d = await r.json(); showToast(d.error || "Error", false); }
+      <ApplicationModal key={applicationModal ? "open" : "closed"} open={applicationModal} onClose={() => setApplicationModal(false)} lines={lines} clients={clients} isAsesor={isAsesor} user={user} onSave={async (payload: any) => {
+        const r = await fetch("/api/credit-applications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        if (r.ok) { showToast("Solicitud enviada correctamente"); setApplicationModal(false); await loadAll(); setView("solicitudes"); }
+        else { const result = await r.json().catch(() => ({})); showToast(result.error || "No se pudo enviar la solicitud", false); }
       }} />
-      <DetailModal credit={detailCredit} insts={insts.filter((i) => i.creditId === detailCredit?.id)} onClose={() => setDetailCredit(null)} onPay={setPayInst} isAsesor={isAsesor} onApprove={approveCredit} onReject={rejectCredit} />
-      <PayModal inst={payInst} onClose={() => setPayInst(null)} onSave={registerPayment} />
+      <ApplicationReviewModal key={reviewApplication?.id ?? "closed"} application={reviewApplication} onClose={() => setReviewApplication(null)} onResolve={async (payload: any) => {
+        const r = await fetch("/api/credit-applications", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        if (r.ok) { showToast(payload.action === "approve" ? "Solicitud aceptada y crédito creado" : "Solicitud rechazada"); setReviewApplication(null); loadAll(); }
+        else { const result = await r.json().catch(() => ({})); showToast(result.error || "No se pudo resolver la solicitud", false); }
+      }} />
+      <DetailModal credit={detailCredit} insts={insts.filter((i) => i.creditId === detailCredit?.id)} onClose={() => setDetailCredit(null)} onPay={setPayInst} isAsesor={isAsesor} />
+      <PayModal key={payInst?.id ?? "closed"} inst={payInst} onClose={() => setPayInst(null)} onSave={registerPayment} />
 
       {toast && <div className={`toast fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 lg:bottom-8 ${toast.ok ? "bg-slate-900" : "bg-rose-600"} flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-2xl`}>{toast.ok ? <BadgeCheck size={18} /> : <XCircle size={18} />}{toast.msg}</div>}
     </div>
@@ -420,7 +431,7 @@ function Dashboard({ stats, credits, insts, isAsesor, go, onDetail, onPay }: { s
               <div key={i.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
                 <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{i.client?.firstName} {i.client?.lastName} <span className="font-medium text-slate-400">· Cuota {i.number}</span></p><p className="text-xs text-slate-500">Venció {fmtDate(i.dueDate)} · {i.daysOverdue} días de mora</p></div>
                 <div className="text-right"><p className="text-sm font-extrabold text-rose-700">+{fmtMoney(i.computedPenalty, i.credit?.currencySnapshot || "USD")}</p><p className="text-[11px] text-slate-400">punitorio</p></div>
-                <button onClick={() => onPay(i)} className="btn-primary !px-3.5 !py-2 !text-xs"><Banknote size={14} /> Pagar</button>
+                {isAsesor && <button onClick={() => onPay(i)} className="btn-primary !px-3.5 !py-2 !text-xs"><Banknote size={14} /> Pagar</button>}
               </div>
             ))}
           </div>
@@ -468,17 +479,22 @@ function LinesView({ lines, onEdit, onDelete, onNew }: { lines: Line[]; onEdit: 
         {lines.map((l) => (
           <div key={l.id} className="card card-hover flex flex-col p-5">
             <div className="flex items-start justify-between gap-2">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-50 text-teal-700"><CircleDollarSign size={22} /></div>
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-50 text-teal-700">{l.productType === "product" ? <Smartphone size={22} /> : <Banknote size={22} />}</div>
               <span className={`badge ${l.isActive ? "badge-green" : "badge-slate"}`}>{l.isActive ? "Activa" : "Inactiva"}</span>
             </div>
             <h3 className="font-display mt-3 text-base font-extrabold">{l.name}</h3>
             <p className="mt-1 line-clamp-2 text-xs text-slate-500">{l.description || "Sin descripción"}</p>
+            <span className={`mt-2 w-fit badge ${l.productType === "product" ? "badge-blue" : "badge-slate"}`}>
+              {l.productType === "product" ? "Financiación de producto" : "Entrega de efectivo"}
+            </span>
+            {l.productType === "product" && <p className="mt-2 text-xs text-slate-600">{l.products.length} productos: {l.products.map((product) => product.name).join(", ")}</p>}
             <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-xl bg-slate-50 p-2.5"><p className="font-bold text-slate-400">Moneda</p><p className="mt-0.5 font-extrabold">{CURRENCIES[l.currency]?.label}</p></div>
               <div className="rounded-xl bg-slate-50 p-2.5"><p className="font-bold text-slate-400">Tasa anual</p><p className="mt-0.5 font-extrabold">{l.annualRate}% TEA</p></div>
-              <div className="rounded-xl bg-slate-50 p-2.5"><p className="font-bold text-slate-400">Vencimiento</p><p className="mt-0.5 font-extrabold">Día {l.dueDay} c/mes</p></div>
+              <div className="rounded-xl bg-slate-50 p-2.5"><p className="font-bold text-slate-400">Frecuencia</p><p className="mt-0.5 font-extrabold">{l.repaymentFrequency === "biweekly" ? "Quincenal" : "Mensual"}{l.repaymentFrequency === "monthly" ? ` · día ${l.dueDay}` : " · 15 y fin de mes"}</p></div>
               <div className="rounded-xl bg-rose-50 p-2.5"><p className="font-bold text-rose-400">Punitorio</p><p className="mt-0.5 font-extrabold text-rose-700">{l.penaltyDailyRate}% / día</p></div>
             </div>
+            <p className="mt-2 text-[11px] text-slate-400">Primer vencimiento: mínimo {l.firstDueMinimumDays} días · Gracia: {l.graceDays} días</p>
             <p className="mt-3 text-[11px] text-slate-400">{fmtMoney(l.minAmount, l.currency)} – {fmtMoney(l.maxAmount, l.currency)} · {l.minTerm}–{l.maxTerm} cuotas</p>
             <div className="mt-4 flex gap-2 border-t border-slate-100 pt-4">
               <button onClick={() => onEdit(l)} className="btn-ghost flex-1 !py-2 !text-xs"><Pencil size={14} /> Editar</button>
@@ -492,25 +508,42 @@ function LinesView({ lines, onEdit, onDelete, onNew }: { lines: Line[]; onEdit: 
 }
 
 function LineModal({ data, onClose, onSave }: { data: Line | "new" | null; onClose: () => void; onSave: (p: any) => void }) {
-  const [f, setF] = useState<any>({});
-  useEffect(() => {
-    if (data === "new") setF({ name: "", description: "", currency: "USD", annualRate: 24, monthlyRate: 1.8, penaltyDailyRate: 0.15, dueDay: 5, graceDays: 3, minAmount: 100, maxAmount: 10000, minTerm: 3, maxTerm: 36, isActive: true });
-    else if (data) setF({ ...data, annualRate: Number(data.annualRate), monthlyRate: Number(data.monthlyRate), penaltyDailyRate: Number(data.penaltyDailyRate), minAmount: Number(data.minAmount), maxAmount: Number(data.maxAmount) });
-  }, [data]);
+  const [f, setF] = useState<any>(() => data === "new"
+    ? { name: "", productType: "cash", products: [], repaymentFrequency: "monthly", firstDueMinimumDays: 40, description: "", currency: "USD", annualRate: 24, monthlyRate: 1.8, penaltyDailyRate: 0.15, dueDay: 10, graceDays: 3, minAmount: 100, maxAmount: 10000, minTerm: 3, maxTerm: 36, isActive: true }
+    : data ? { ...data, repaymentFrequency: data.repaymentFrequency || "monthly", firstDueMinimumDays: data.firstDueMinimumDays ?? 40, products: data.products || [], annualRate: Number(data.annualRate), monthlyRate: Number(data.monthlyRate), penaltyDailyRate: Number(data.penaltyDailyRate), minAmount: Number(data.minAmount), maxAmount: Number(data.maxAmount) } : {});
   if (!data) return null;
   const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
   return (
-    <Modal open={!!data} onClose={onClose} title={data === "new" ? "Nueva línea de crédito" : "Editar línea"}>
-      <form onSubmit={(e) => { e.preventDefault(); onSave({ ...f, id: data === "new" ? undefined : (data as Line).id }); }} className="space-y-4">
+    <Modal open={!!data} onClose={onClose} title={data === "new" ? "Nueva línea de crédito" : "Editar línea"} large>
+      <form onSubmit={(e) => { e.preventDefault(); onSave({ ...f, products: f.productType === "product" ? f.products : [], id: data === "new" ? undefined : (data as Line).id }); }} className="space-y-4">
         <div><label className="lbl">Nombre de la línea</label><input className="input" required value={f.name || ""} onChange={(e) => set("name", e.target.value)} placeholder="Ej: Crédito Personal USD" /></div>
         <div><label className="lbl">Descripción</label><textarea className="input" rows={2} value={f.description || ""} onChange={(e) => set("description", e.target.value)} placeholder="Condiciones generales…" /></div>
+        <div><label className="lbl">Tipo de producto financiero</label><select className="input" value={f.productType || "cash"} onChange={(e) => set("productType", e.target.value)}><option value="cash">Entrega de efectivo · préstamo personal</option><option value="product">Financiación de producto</option></select></div>
+        {f.productType === "product" && (
+          <section className="space-y-3 rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center justify-between gap-3"><div><h4 className="text-sm font-extrabold">Productos financiables</h4><p className="text-xs text-slate-500">Agregá los productos disponibles y su precio de financiación.</p></div><button type="button" className="btn-ghost !py-2 !text-xs" onClick={() => set("products", [...(f.products || []), { name: "", description: "", price: "" }])}><Plus size={14} /> Agregar</button></div>
+            {(f.products || []).map((product: Product, index: number) => (
+              <div key={product.id || `new-${index}`} className="grid gap-2 rounded-lg bg-slate-50 p-3 sm:grid-cols-[1fr_1fr_140px_auto]">
+                <input className="input" required maxLength={255} aria-label="Nombre del producto" placeholder="Ej: Smartphone modelo X" value={product.name} onChange={(e) => set("products", f.products.map((item: Product, i: number) => i === index ? { ...item, name: e.target.value } : item))} />
+                <input className="input" aria-label="Descripción del producto" placeholder="Descripción (opcional)" value={product.description || ""} onChange={(e) => set("products", f.products.map((item: Product, i: number) => i === index ? { ...item, description: e.target.value } : item))} />
+                <input className="input" required type="number" min="0.01" step="0.01" aria-label="Precio del producto" placeholder="Precio" value={product.price} onChange={(e) => set("products", f.products.map((item: Product, i: number) => i === index ? { ...item, price: e.target.value } : item))} />
+                <button type="button" className="btn-danger !px-3" title="Quitar producto" onClick={() => set("products", f.products.filter((_: Product, i: number) => i !== index))}><Trash2 size={15} /></button>
+              </div>
+            ))}
+            {(f.products || []).length === 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Agregá al menos un producto para guardar esta línea.</p>}
+          </section>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="lbl">Frecuencia de pago</label><select className="input" value={f.repaymentFrequency || "monthly"} onChange={(e) => set("repaymentFrequency", e.target.value)}><option value="monthly">Mensual</option><option value="biweekly">Quincenal (15 y fin de mes)</option></select></div>
+          {f.repaymentFrequency === "monthly" && <div><label className="lbl">Día mensual de vencimiento</label><input className="input" type="number" min={1} max={31} required value={f.dueDay} onChange={(e) => set("dueDay", Number(e.target.value))} /></div>}
+          <div><label className="lbl">Mínimo hasta primer vencimiento (días)</label><input className="input" type="number" min={1} max={365} required value={f.firstDueMinimumDays} onChange={(e) => set("firstDueMinimumDays", Number(e.target.value))} /></div>
+          <div><label className="lbl">Días de gracia antes del punitorio</label><input className="input" type="number" min={0} max={90} required value={f.graceDays} onChange={(e) => set("graceDays", Number(e.target.value))} /></div>
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <div><label className="lbl">Moneda</label><select className="input" value={f.currency} onChange={(e) => set("currency", e.target.value)}><option value="USD">Dólares (USD)</option><option value="VES">Bolívares (VES)</option><option value="ARS">Pesos (ARS)</option></select></div>
-          <div><label className="lbl">Día de vencimiento</label><input className="input" type="number" min={1} max={28} value={f.dueDay} onChange={(e) => set("dueDay", Number(e.target.value))} /></div>
           <div><label className="lbl">Tasa anual TEA (%)</label><input className="input" type="number" step="0.01" value={f.annualRate} onChange={(e) => set("annualRate", Number(e.target.value))} /></div>
           <div><label className="lbl">Tasa mensual TEM (%)</label><input className="input" type="number" step="0.001" value={f.monthlyRate} onChange={(e) => set("monthlyRate", Number(e.target.value))} /></div>
           <div><label className="lbl">Punitorio diario (%)</label><input className="input" type="number" step="0.01" value={f.penaltyDailyRate} onChange={(e) => set("penaltyDailyRate", Number(e.target.value))} /></div>
-          <div><label className="lbl">Días de gracia</label><input className="input" type="number" value={f.graceDays} onChange={(e) => set("graceDays", Number(e.target.value))} /></div>
           <div><label className="lbl">Monto mínimo</label><input className="input" type="number" value={f.minAmount} onChange={(e) => set("minAmount", Number(e.target.value))} /></div>
           <div><label className="lbl">Monto máximo</label><input className="input" type="number" value={f.maxAmount} onChange={(e) => set("maxAmount", Number(e.target.value))} /></div>
           <div><label className="lbl">Plazo mín. (cuotas)</label><input className="input" type="number" value={f.minTerm} onChange={(e) => set("minTerm", Number(e.target.value))} /></div>
@@ -553,8 +586,7 @@ function ClientsView({ clients, onEdit, onDelete, onNew }: { clients: Client[]; 
 }
 
 function ClientModal({ data, onClose, onSave }: { data: Client | "new" | null; onClose: () => void; onSave: (p: any) => void }) {
-  const [f, setF] = useState<any>({});
-  useEffect(() => { if (data === "new") setF({ dni: "", firstName: "", lastName: "", email: "", phone: "", address: "", rif: "" }); else if (data) setF({ ...data }); }, [data]);
+  const [f, setF] = useState<any>(() => data === "new" ? { dni: "", firstName: "", lastName: "", email: "", phone: "", address: "", rif: "" } : data ? { ...data } : {});
   if (!data) return null;
   const set = (k: string, v: string) => setF((s: any) => ({ ...s, [k]: v }));
   return (
@@ -576,14 +608,14 @@ function ClientModal({ data, onClose, onSave }: { data: Client | "new" | null; o
 }
 
 // ─── Créditos ───
-function CreditsView({ credits, filter, setFilter, isAsesor, onDetail, onApprove, onReject, onNew }: { credits: Credit[]; filter: string; setFilter: (s: string) => void; isAsesor: boolean; onDetail: (c: Credit) => void; onApprove: (c: Credit) => void; onReject: (c: Credit) => void; onNew: () => void }) {
-  const filters = ["todos", "pendiente", "activo", "rechazado", "cancelado"];
-  if (credits.length === 0) return <Empty icon={CreditCard} title="Sin solicitudes" desc="Solicitá tu primer crédito completando tus datos personales y elegí una línea." action={<button onClick={onNew} className="btn-primary"><Plus size={16} /> Solicitar crédito</button>} />;
+function CreditsView({ credits, filter, setFilter, onDetail, onNew }: { credits: Credit[]; filter: string; setFilter: (s: string) => void; onDetail: (c: Credit) => void; onNew: () => void }) {
+  const filters = ["todos", "activo", "cancelado"];
+  if (credits.length === 0) return <Empty icon={CreditCard} title="Sin créditos" desc="Los créditos aparecerán aquí una vez que una solicitud sea aceptada." action={<button onClick={onNew} className="btn-primary"><Plus size={16} /> Nueva solicitud</button>} />;
   return (
     <div className="animate-fade-up">
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {filters.map((f) => <button key={f} onClick={() => setFilter(f)} className={`rounded-full px-4 py-2 text-xs font-extrabold capitalize transition ${filter === f ? "bg-slate-900 text-white" : "bg-white text-slate-600 border border-slate-200 hover:border-slate-300"}`}>{f === "todos" ? "Todos" : STATUS_LABEL[f]}</button>)}
-        <button onClick={onNew} className="btn-primary ml-auto !py-2 !text-xs"><Plus size={15} /> Nuevo crédito</button>
+        <button onClick={onNew} className="btn-primary ml-auto !py-2 !text-xs"><Plus size={15} /> Nueva solicitud</button>
       </div>
       <div className="space-y-3">
         {credits.map((c) => (
@@ -592,15 +624,11 @@ function CreditsView({ credits, filter, setFilter, isAsesor, onDetail, onApprove
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-slate-800 to-slate-900 font-display text-base font-extrabold text-white">{(c.client?.firstName || "?")[0]}{(c.client?.lastName || "?")[0]}</div>
               <div className="min-w-0 flex-1">
                 <p className="font-display font-extrabold">{c.client?.firstName} {c.client?.lastName} <span className="ml-1 text-xs font-semibold text-slate-400">DNI {c.client?.dni}</span></p>
-                <p className="text-xs text-slate-500">{c.line?.name} · {c.termMonths} cuotas · {c.currencySnapshot} · {c.annualRateSnapshot}% TEA</p>
+                <p className="text-xs text-slate-500">{c.line?.name}{c.productNameSnapshot ? ` · ${c.productNameSnapshot}` : ""} · {c.termMonths} cuotas · {c.currencySnapshot} · {c.annualRateSnapshot}% TEA</p>
               </div>
               <div className="text-right"><p className="font-display text-lg font-extrabold">{fmtMoney(c.approvedAmount || c.requestedAmount, c.currencySnapshot)}</p><Badge s={c.status} /></div>
               <div className="flex w-full gap-2 sm:w-auto">
                 <button onClick={() => onDetail(c)} className="btn-ghost flex-1 !py-2 !text-xs sm:flex-none"><Eye size={14} /> Detalle</button>
-                {isAsesor && c.status === "pendiente" && <>
-                  <button onClick={() => onApprove(c)} className="btn-primary flex-1 !py-2 !text-xs sm:flex-none"><Check size={14} /> Aprobar</button>
-                  <button onClick={() => onReject(c)} className="btn-danger !py-2 !text-xs">Rechazar</button>
-                </>}
               </div>
             </div>
           </div>
@@ -610,74 +638,144 @@ function CreditsView({ credits, filter, setFilter, isAsesor, onDetail, onApprove
   );
 }
 
-function CreditModal({ open, onClose, lines, clients, isAsesor, user, onSave }: { open: boolean; onClose: () => void; lines: Line[]; clients: Client[]; isAsesor: boolean; user: User; onSave: (p: any) => void }) {
-  const [f, setF] = useState({ clientId: "", creditLineId: "", requestedAmount: 1000, termMonths: 12, notes: "", dni: "", firstName: "", lastName: "", phone: "", address: "", rif: "" });
-  useEffect(() => { if (open) setF({ clientId: "", creditLineId: lines[0]?.id ? String(lines[0].id) : "", requestedAmount: 1000, termMonths: 12, notes: "", dni: user.dni || "", firstName: user.fullName.split(" ")[0] || "", lastName: user.fullName.split(" ").slice(1).join(" ") || "", phone: "", address: "", rif: "" }); }, [open, lines, user]);
-  const line = lines.find((l) => String(l.id) === f.creditLineId);
-  const cuota = line ? calcInstallment(Number(f.requestedAmount) || 0, Number(line.annualRate), Number(f.termMonths) || 1) : 0;
-  const total = cuota * (Number(f.termMonths) || 0);
-  const set = (k: string, v: any) => setF((s) => ({ ...s, [k]: v }));
+function ApplicationsView({ applications, filter, setFilter, search, isAsesor, onReview, onNew }: { applications: Application[]; filter: string; setFilter: (value: string) => void; search: string; isAsesor: boolean; onReview: (application: Application) => void; onNew: () => void }) {
+  const filters: { id: string; label: string }[] = [
+    { id: "todas", label: "Todas" }, { id: "pendiente", label: "Pendientes" },
+    { id: "aceptada", label: "Aceptadas" }, { id: "rechazada", label: "Rechazadas" },
+  ];
+  const query = search.trim().toLowerCase();
+  const visibleApplications = applications.filter((application) => {
+    if (filter !== "todas" && application.status !== filter) return false;
+    if (!query) return true;
+    return `${application.firstName} ${application.lastName} ${application.dni} ${application.applicantEmail}`.toLowerCase().includes(query);
+  });
+
   return (
-    <Modal open={open} onClose={onClose} title="Solicitar crédito" large>
-      <form onSubmit={(e) => { e.preventDefault(); onSave({ clientId: f.clientId ? Number(f.clientId) : undefined, creditLineId: Number(f.creditLineId), requestedAmount: Number(f.requestedAmount), termMonths: Number(f.termMonths), notes: f.notes, dni: f.dni, firstName: f.firstName, lastName: f.lastName, phone: f.phone, address: f.address, rif: f.rif }); }} className="space-y-5">
-        {!isAsesor && (
-          <div className="rounded-2xl border border-teal-100 bg-teal-50 p-4">
-            <p className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-teal-800"><IdCard size={14} /> Tus datos personales</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div><label className="lbl">DNI</label><input className="input" value={f.dni} onChange={(e) => set("dni", e.target.value)} placeholder="30111222" /></div>
-              <div><label className="lbl">RIF</label><input className="input" value={f.rif} onChange={(e) => set("rif", e.target.value)} placeholder="J-…" /></div>
-              <div><label className="lbl">Nombre</label><input className="input" value={f.firstName} onChange={(e) => set("firstName", e.target.value)} /></div>
-              <div><label className="lbl">Apellido</label><input className="input" value={f.lastName} onChange={(e) => set("lastName", e.target.value)} /></div>
-              <div><label className="lbl">Celular</label><input className="input" value={f.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+54…" /></div>
-              <div><label className="lbl">Domicilio</label><input className="input" value={f.address} onChange={(e) => set("address", e.target.value)} /></div>
-            </div>
-          </div>
-        )}
-        {isAsesor && (
-          <div><label className="lbl">Cliente</label>
-            <select className="input" required value={f.clientId} onChange={(e) => set("clientId", e.target.value)}>
-              <option value="">Seleccioná un cliente…</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.lastName}, {c.firstName} — DNI {c.dni}</option>)}
-            </select>
-          </div>
-        )}
-        <div><label className="lbl">Línea de crédito</label>
-          <select className="input" required value={f.creditLineId} onChange={(e) => set("creditLineId", e.target.value)}>
-            {lines.filter((l) => l.isActive).map((l) => <option key={l.id} value={l.id}>{l.name} · {CURRENCIES[l.currency]?.label} · {l.annualRate}% TEA · vence día {l.dueDay}</option>)}
-          </select>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div><label className="lbl">Monto solicitado {line ? `(${line.currency})` : ""}</label><input className="input" type="number" min={0} required value={f.requestedAmount} onChange={(e) => set("requestedAmount", Number(e.target.value))} /></div>
-          <div><label className="lbl">Plazo (cuotas)</label><input className="input" type="number" min={1} max={60} required value={f.termMonths} onChange={(e) => set("termMonths", Number(e.target.value))} /></div>
-        </div>
-        <div><label className="lbl">Notas (opcional)</label><textarea className="input" rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Destino del crédito…" /></div>
-        {line && (
-          <div className="overflow-hidden rounded-2xl border border-slate-200">
-            <div className="bg-slate-900 px-5 py-4 text-white">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Simulación en vivo — sistema francés</p>
-              <div className="mt-2 flex flex-wrap gap-5">
-                <div><p className="text-[11px] text-slate-400">Cuota mensual</p><p className="font-display text-2xl font-extrabold text-teal-300">{fmtMoney(cuota, line.currency)}</p></div>
-                <div><p className="text-[11px] text-slate-400">Total a pagar</p><p className="font-display text-lg font-extrabold">{fmtMoney(total, line.currency)}</p></div>
-                <div><p className="text-[11px] text-slate-400">Interés total</p><p className="font-display text-lg font-extrabold">{fmtMoney(total - Number(f.requestedAmount), line.currency)}</p></div>
+    <div className="animate-fade-up">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {filters.map((item) => <button key={item.id} onClick={() => setFilter(item.id)} className={`rounded-full px-4 py-2 text-xs font-extrabold transition ${filter === item.id ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-600"}`}>{item.label}</button>)}
+        <button onClick={onNew} className="btn-primary ml-auto !py-2 !text-xs"><Plus size={15} /> Nueva solicitud</button>
+      </div>
+      {visibleApplications.length === 0 ? <Empty icon={FileText} title="Sin solicitudes" desc="Las solicitudes enviadas y sus resoluciones aparecerán aquí." action={<button onClick={onNew} className="btn-primary"><Plus size={16} /> Nueva solicitud</button>} /> : (
+        <div className="space-y-3">
+          {visibleApplications.map((application) => (
+            <article key={application.id} className="card p-4 sm:p-5">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-700"><FileText size={20} /></div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-display font-extrabold">{application.firstName} {application.lastName} <span className="text-xs font-semibold text-slate-400">· DNI {application.dni}</span></p>
+                  <p className="text-xs text-slate-500">{application.line?.name || "Línea"}{application.productNameSnapshot ? ` · ${application.productNameSnapshot}` : ""} · {application.requestedTerm} cuotas · {fmtMoney(application.requestedAmount, application.currencySnapshot)}</p>
+                  {isAsesor && <p className="mt-0.5 text-xs text-slate-400">{application.applicantEmail} · Enviada {fmtDate(application.createdAt)}</p>}
+                  {application.status === "aceptada" && <p className="mt-1 text-xs text-emerald-700">Crédito #{application.creditId} · Aprobado {fmtMoney(application.approvedAmount || application.requestedAmount, application.currencySnapshot)} en {application.approvedTerm || application.requestedTerm} cuotas</p>}
+                  {application.status === "rechazada" && <p className="mt-1 text-xs text-slate-500">Resolución registrada {application.reviewedAt ? fmtDate(application.reviewedAt) : ""}</p>}
+                </div>
+                <span className={`badge ${application.status === "aceptada" ? "badge-green" : application.status === "rechazada" ? "badge-red" : "badge-amber"}`}>{APPLICATION_STATUS_LABEL[application.status]}</span>
+                {isAsesor && application.status === "pendiente" && <button onClick={() => onReview(application)} className="btn-primary !py-2 !text-xs"><Eye size={14} /> Revisar</button>}
               </div>
-            </div>
-            <div className="grid grid-cols-3 divide-x divide-slate-100 bg-slate-50 text-center text-xs">
-              <div className="p-3"><p className="font-bold text-slate-400">Tasa</p><p className="font-extrabold">{line.annualRate}% TEA</p></div>
-              <div className="p-3"><p className="font-bold text-slate-400">Vencimiento</p><p className="font-extrabold">Día {line.dueDay}</p></div>
-              <div className="p-3"><p className="font-bold text-rose-400">Punitorio</p><p className="font-extrabold text-rose-700">{line.penaltyDailyRate}%/día</p></div>
-            </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ApplicationModal({ open, onClose, lines, clients, isAsesor, user, onSave }: { open: boolean; onClose: () => void; lines: Line[]; clients: Client[]; isAsesor: boolean; user: User; onSave: (payload: any) => void }) {
+  const [form, setForm] = useState(() => {
+    const firstLine = lines.find((line) => line.isActive);
+    const profile = clients.find((client) => client.email.toLowerCase() === user.email.toLowerCase());
+    return {
+      applicantEmail: isAsesor ? "" : user.email,
+      dni: profile?.dni || user.dni || "", firstName: profile?.firstName || user.fullName.split(" ")[0] || "",
+      lastName: profile?.lastName || user.fullName.split(" ").slice(1).join(" ") || "", phone: profile?.phone || "",
+      address: profile?.address || "", rif: profile?.rif || "",
+      creditLineId: firstLine?.id ? String(firstLine.id) : "",
+      productId: firstLine?.productType === "product" ? String(firstLine.products[0]?.id || "") : "",
+      requestedAmount: 1000, requestedTerm: firstLine?.minTerm || 3, notes: "",
+    };
+  });
+  const line = lines.find((item) => String(item.id) === form.creditLineId);
+  const product = line?.products.find((item) => String(item.id) === form.productId);
+  const amount = line?.productType === "product" ? Number(product?.price || 0) : Number(form.requestedAmount) || 0;
+  const schedule = line ? buildSchedule(
+    amount, Number(line.annualRate), Math.max(1, Number(form.requestedTerm) || 1), line.dueDay,
+    new Date(), line.repaymentFrequency, line.firstDueMinimumDays,
+    line.repaymentFrequency === "biweekly" ? Number(line.monthlyRate) : undefined,
+  ) : [];
+  const installmentAmount = schedule[0]?.total || 0;
+  const totalAmount = schedule.reduce((sum, item) => sum + item.total, 0);
+  const set = (key: string, value: string | number) => setForm((current) => ({ ...current, [key]: value }));
+
+  return (
+    <Modal open={open} onClose={onClose} title={isAsesor ? "Nueva solicitud para un cliente" : "Solicitar crédito"} large>
+      <form onSubmit={(event) => { event.preventDefault(); onSave({
+        ...form, creditLineId: Number(form.creditLineId), productId: line?.productType === "product" ? Number(form.productId) : undefined,
+        requestedAmount: amount, requestedTerm: Number(form.requestedTerm),
+      }); }} className="space-y-5">
+        <section className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <div><h4 className="text-sm font-extrabold">{isAsesor ? "Datos del solicitante" : "Tus datos"}</h4><p className="text-xs text-slate-500">La ficha de cliente se crea o actualiza solo si se aprueba la solicitud.</p></div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2"><label className="lbl">Correo *</label><input className="input" type="email" required readOnly={!isAsesor} value={form.applicantEmail} onChange={(event) => set("applicantEmail", event.target.value)} /></div>
+            <div><label className="lbl">DNI *</label><input className="input" required value={form.dni} onChange={(event) => set("dni", event.target.value)} /></div>
+            <div><label className="lbl">RIF</label><input className="input" value={form.rif} onChange={(event) => set("rif", event.target.value)} /></div>
+            <div><label className="lbl">Nombre *</label><input className="input" required value={form.firstName} onChange={(event) => set("firstName", event.target.value)} /></div>
+            <div><label className="lbl">Apellido *</label><input className="input" required value={form.lastName} onChange={(event) => set("lastName", event.target.value)} /></div>
+            <div className="col-span-2"><label className="lbl">Teléfono *</label><input className="input" required value={form.phone} onChange={(event) => set("phone", event.target.value)} /></div>
+            <div className="col-span-2"><label className="lbl">Domicilio</label><input className="input" value={form.address} onChange={(event) => set("address", event.target.value)} /></div>
           </div>
-        )}
+        </section>
+        <div><label className="lbl">Línea de crédito</label><select className="input" required value={form.creditLineId} onChange={(event) => { const next = lines.find((item) => String(item.id) === event.target.value); setForm((current) => ({ ...current, creditLineId: event.target.value, productId: next?.productType === "product" ? String(next.products[0]?.id || "") : "", requestedTerm: next?.minTerm || 3 })); }}>{lines.filter((item) => item.isActive).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.repaymentFrequency === "biweekly" ? "Quincenal" : "Mensual"} · {item.annualRate}% TEA</option>)}</select></div>
+        {line?.productType === "product" && <div><label className="lbl">Producto a financiar</label><select className="input" required value={form.productId} onChange={(event) => set("productId", event.target.value)}><option value="">Seleccioná un producto…</option>{line.products.map((item) => <option key={item.id} value={item.id}>{item.name} · {fmtMoney(item.price, line.currency)}</option>)}</select>{product?.description && <p className="mt-1 text-xs text-slate-500">{product.description}</p>}</div>}
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="lbl">{line?.productType === "product" ? "Precio solicitado" : "Monto solicitado"} {line ? `(${line.currency})` : ""}</label><input className="input" type="number" min={line?.minAmount || 0} max={line?.maxAmount} step="0.01" required readOnly={line?.productType === "product"} value={line?.productType === "product" ? product?.price || "" : form.requestedAmount} onChange={(event) => set("requestedAmount", Number(event.target.value))} /></div>
+          <div><label className="lbl">Plazo (cuotas)</label><input className="input" type="number" min={line?.minTerm || 1} max={line?.maxTerm || 60} required value={form.requestedTerm} onChange={(event) => set("requestedTerm", Number(event.target.value))} /></div>
+        </div>
+        <div><label className="lbl">Observación de la solicitud (opcional)</label><textarea className="input" rows={2} value={form.notes} onChange={(event) => set("notes", event.target.value)} /></div>
+        {line && <div className="rounded-xl bg-slate-900 p-4 text-white"><p className="text-xs font-bold uppercase text-slate-400">Simulación · {line.repaymentFrequency === "biweekly" ? "quincenal" : "mensual"}</p><div className="mt-2 flex flex-wrap gap-5"><p><span className="block text-xs text-slate-400">Cuota estimada</span><strong>{fmtMoney(installmentAmount, line.currency)}</strong></p><p><span className="block text-xs text-slate-400">Total estimado</span><strong>{fmtMoney(totalAmount, line.currency)}</strong></p><p><span className="block text-xs text-slate-400">Primer vencimiento mínimo</span><strong>{line.firstDueMinimumDays} días</strong></p></div></div>}
         <div className="flex gap-2"><button type="button" onClick={onClose} className="btn-ghost flex-1">Cancelar</button><button className="btn-primary flex-1">Enviar solicitud</button></div>
       </form>
     </Modal>
   );
 }
 
-function DetailModal({ credit, insts, onClose, onPay, isAsesor, onApprove, onReject }: { credit: Credit | null; insts: Inst[]; onClose: () => void; onPay: (i: Inst) => void; isAsesor: boolean; onApprove: (c: Credit) => void; onReject: (c: Credit) => void }) {
+function ApplicationReviewModal({ application, onClose, onResolve }: { application: Application | null; onClose: () => void; onResolve: (payload: any) => void }) {
+  const [form, setForm] = useState(() => application ? {
+    applicantEmail: application.applicantEmail, dni: application.dni,
+    approvedAmount: Number(application.requestedAmount), approvedTerm: application.requestedTerm,
+    approvedProductId: application.productId ? String(application.productId) : "", reviewNotes: "",
+  } : { applicantEmail: "", dni: "", approvedAmount: 0, approvedTerm: 1, approvedProductId: "", reviewNotes: "" });
+  if (!application) return null;
+  const line = application.line;
+  const products = line?.products || [];
+  const originalProductAvailable = application.productId && !products.some((item) => item.id === application.productId);
+  const set = (key: string, value: string | number) => setForm((current) => ({ ...current, [key]: value }));
+  return (
+    <Modal open={!!application} onClose={onClose} title={`Revisar solicitud #${application.id}`} large>
+      <form onSubmit={(event) => { event.preventDefault(); onResolve({
+        id: application.id, action: "approve", ...form,
+        approvedProductId: form.approvedProductId ? Number(form.approvedProductId) : undefined,
+      }); }} className="space-y-4">
+        <div className="rounded-xl bg-slate-50 p-4"><p className="font-extrabold">{application.firstName} {application.lastName} · DNI {application.dni}</p><p className="text-xs text-slate-500">{line?.name} · Pedido {fmtMoney(application.requestedAmount, application.currencySnapshot)} · {application.requestedTerm} cuotas</p></div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="col-span-2"><label className="lbl">Correo del solicitante</label><input className="input" type="email" required value={form.applicantEmail} onChange={(event) => set("applicantEmail", event.target.value)} /></div>
+          <div><label className="lbl">DNI del solicitante</label><input className="input" required value={form.dni} onChange={(event) => set("dni", event.target.value)} /></div>
+          <div><label className="lbl">Plazo aprobado (cuotas)</label><input className="input" type="number" min={application.minTermSnapshot} max={application.maxTermSnapshot} required value={form.approvedTerm} onChange={(event) => set("approvedTerm", Number(event.target.value))} /></div>
+          {line?.productType === "product" && <div className="col-span-2"><label className="lbl">Producto aprobado</label><select className="input" required value={form.approvedProductId} onChange={(event) => set("approvedProductId", event.target.value)}><option value="">Elegí producto…</option>{originalProductAvailable && <option value={application.productId!}>{application.productNameSnapshot} · solicitado</option>}{products.map((item) => <option key={item.id} value={item.id}>{item.name} · {fmtMoney(item.price, line.currency)}</option>)}</select></div>}
+          <div className="col-span-2"><label className="lbl">Importe aprobado ({application.currencySnapshot})</label><input className="input" type="number" step="0.01" min={Number(application.minAmountSnapshot)} max={Number(application.maxAmountSnapshot)} required value={form.approvedAmount} onChange={(event) => set("approvedAmount", Number(event.target.value))} /><p className="mt-1 text-xs text-slate-500">El asesor puede ajustar el importe, incluso en solicitudes con producto asociado.</p></div>
+        </div>
+        <div><label className="lbl">Nota interna de resolución</label><textarea className="input" rows={2} value={form.reviewNotes} onChange={(event) => set("reviewNotes", event.target.value)} placeholder="Solo visible para asesores" /></div>
+        <div className="flex flex-wrap gap-2"><button type="button" onClick={onClose} className="btn-ghost flex-1">Volver</button><button type="button" onClick={() => onResolve({ id: application.id, action: "reject", reviewNotes: form.reviewNotes })} className="btn-danger flex-1">Rechazar</button><button className="btn-primary flex-1"><Check size={16} /> Aceptar y crear crédito</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function DetailModal({ credit, insts, onClose, onPay, isAsesor }: { credit: Credit | null; insts: Inst[]; onClose: () => void; onPay: (i: Inst) => void; isAsesor: boolean }) {
   if (!credit) return null;
   const paid = insts.filter((i) => i.effectiveStatus === "pagada").length;
   const mora = insts.reduce((a, i) => a + i.computedPenalty, 0);
+  const paymentHistory = insts.flatMap((inst) => inst.paymentHistory.map((payment) => ({ ...payment, installmentNumber: inst.number })))
+    .sort((left, right) => new Date(right.paidAt).getTime() - new Date(left.paidAt).getTime());
   return (
     <Modal open={!!credit} onClose={onClose} title={`Crédito #${credit.id} — ${credit.client?.firstName} ${credit.client?.lastName}`} large>
       <div className="space-y-5">
@@ -687,8 +785,8 @@ function DetailModal({ credit, insts, onClose, onPay, isAsesor, onApprove, onRej
           <div className="rounded-2xl bg-slate-50 p-3 text-center"><p className="text-[11px] font-bold text-slate-400">Pagadas</p><p className="font-display font-extrabold">{paid}/{insts.length}</p></div>
           <div className="rounded-2xl bg-rose-50 p-3 text-center"><p className="text-[11px] font-bold text-rose-400">Mora</p><p className="font-display font-extrabold text-rose-700">{fmtMoney(mora, credit.currencySnapshot)}</p></div>
         </div>
-        <div className="flex flex-wrap items-center gap-2"><Badge s={credit.status} /><span className="badge badge-slate">{credit.line?.name}</span><span className="badge badge-teal">{credit.annualRateSnapshot}% TEA</span><span className="badge badge-slate">Vence día {credit.dueDaySnapshot}</span></div>
-        {isAsesor && credit.status === "pendiente" && <div className="flex gap-2"><button onClick={() => { onApprove(credit); onClose(); }} className="btn-primary flex-1 !py-2.5 !text-xs"><Check size={15} /> Aprobar y generar cuotas</button><button onClick={() => { onReject(credit); onClose(); }} className="btn-danger !py-2.5 !text-xs">Rechazar</button></div>}
+        <div className="flex flex-wrap items-center gap-2"><Badge s={credit.status} /><span className="badge badge-slate">{credit.line?.name}</span><span className="badge badge-teal">{credit.annualRateSnapshot}% TEA</span><span className="badge badge-slate">{credit.repaymentFrequencySnapshot === "biweekly" ? "Quincenal · 15 y fin de mes" : `Mensual · día ${credit.dueDaySnapshot}`}</span><span className="badge badge-slate">Gracia {credit.graceDaysSnapshot} días</span></div>
+        {credit.productNameSnapshot && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"><div><p className="text-xs font-bold text-slate-500">Producto financiado</p><p className="font-extrabold">{credit.productNameSnapshot}</p></div><p className="font-extrabold">{fmtMoney(credit.productPriceSnapshot || credit.requestedAmount, credit.currencySnapshot)}</p></div>}
         {insts.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Este crédito aún no tiene cuotas generadas. Se crean al aprobar.</p> : (
           <div className="overflow-x-auto rounded-2xl border border-slate-200">
             <table className="w-full min-w-[560px] text-sm">
@@ -701,20 +799,21 @@ function DetailModal({ credit, insts, onClose, onPay, isAsesor, onApprove, onRej
                     <td className="px-4 py-3 font-bold">{fmtMoney(i.total, credit.currencySnapshot)}</td>
                     <td className="px-4 py-3 font-bold text-rose-700">{i.computedPenalty > 0 ? `+${fmtMoney(i.computedPenalty, credit.currencySnapshot)} (${i.daysOverdue}d)` : "—"}</td>
                     <td className="px-4 py-3"><Badge s={i.effectiveStatus} /></td>
-                    <td className="px-4 py-3">{i.effectiveStatus !== "pagada" && <button onClick={() => onPay(i)} className="btn-primary !px-3 !py-1.5 !text-xs">Pagar</button>}</td>
+                    <td className="px-4 py-3">{isAsesor && i.effectiveStatus !== "pagada" && <button onClick={() => onPay(i)} className="btn-primary !px-3 !py-1.5 !text-xs">Pagar</button>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
+        {isAsesor && paymentHistory.length > 0 && <section className="space-y-2"><h4 className="text-sm font-extrabold">Historial de pagos y perdones</h4><div className="overflow-x-auto rounded-xl border border-slate-200"><table className="w-full min-w-[700px] text-xs"><thead><tr className="bg-slate-50 text-left text-[10px] uppercase text-slate-500"><th className="px-3 py-2">Fecha</th><th className="px-3 py-2">Cuota</th><th className="px-3 py-2">Recibido</th><th className="px-3 py-2">Aplicado a cuota</th><th className="px-3 py-2">Punitorio pagado</th><th className="px-3 py-2">Punitorio perdonado</th><th className="px-3 py-2">Método / asesor</th><th className="px-3 py-2">Nota</th></tr></thead><tbody className="divide-y divide-slate-100">{paymentHistory.map((payment) => <tr key={payment.id}><td className="px-3 py-2">{fmtDate(payment.paidAt)}</td><td className="px-3 py-2">{payment.installmentNumber}</td><td className="px-3 py-2 font-bold">{fmtMoney(payment.amount, credit.currencySnapshot)}</td><td className="px-3 py-2">{fmtMoney(payment.installmentApplied, credit.currencySnapshot)}</td><td className="px-3 py-2">{fmtMoney(payment.penaltyApplied, credit.currencySnapshot)}</td><td className="px-3 py-2 text-rose-700">{fmtMoney(payment.penaltyForgiven, credit.currencySnapshot)}</td><td className="px-3 py-2">{payment.method} · #{payment.createdBy ?? "—"}</td><td className="px-3 py-2">{payment.notes || "—"}</td></tr>)}</tbody></table></div></section>}
       </div>
     </Modal>
   );
 }
 
 // ─── Cuotas y mora ───
-function InstallmentsView({ insts, filter, setFilter, onPay }: { insts: Inst[]; filter: string; setFilter: (s: string) => void; onPay: (i: Inst) => void }) {
+function InstallmentsView({ insts, filter, setFilter, onPay, isAsesor }: { insts: Inst[]; filter: string; setFilter: (s: string) => void; onPay: (i: Inst) => void; isAsesor: boolean }) {
   const filters = [{ id: "todas", l: "Todas" }, { id: "vencidas", l: "Vencidas" }, { id: "pendientes", l: "Pendientes" }, { id: "pagadas", l: "Pagadas" }];
   const totalMora = insts.reduce((a, i) => a + i.computedPenalty, 0);
   if (insts.length === 0) return <Empty icon={Receipt} title="Sin cuotas" desc="Las cuotas se generan automáticamente al aprobar un crédito." />;
@@ -734,12 +833,14 @@ function InstallmentsView({ insts, filter, setFilter, onPay }: { insts: Inst[]; 
                 <p className="text-xs text-slate-500">Vence {fmtDate(i.dueDate)}{i.daysOverdue > 0 && i.effectiveStatus === "vencida" ? ` · ${i.daysOverdue} días de mora` : ""}</p>
               </div>
               <div className="text-right">
-                <p className="font-display font-extrabold">{fmtMoney(i.total, i.credit?.currencySnapshot || "USD")}</p>
-                {i.computedPenalty > 0 && <p className="text-xs font-bold text-rose-700">+{fmtMoney(i.computedPenalty, i.credit?.currencySnapshot || "USD")} mora</p>}
+                <p className="font-display font-extrabold">Saldo {fmtMoney(i.totalBalance, i.credit?.currencySnapshot || "USD")}</p>
+                <p className="text-[11px] text-slate-500">Cuota: {fmtMoney(i.baseBalance, i.credit?.currencySnapshot || "USD")}</p>
+                {i.computedPenalty > 0 && <p className="text-xs font-bold text-rose-700">Punitorio: {fmtMoney(i.computedPenalty, i.credit?.currencySnapshot || "USD")}</p>}
+                {Number(i.penaltyForgivenAmount) > 0 && <p className="text-[11px] text-emerald-700">Perdonado: {fmtMoney(i.penaltyForgivenAmount, i.credit?.currencySnapshot || "USD")}</p>}
                 {Number(i.paidAmount) > 0 && <p className="text-[11px] text-slate-400">Pagado: {fmtMoney(i.paidAmount, i.credit?.currencySnapshot || "USD")}</p>}
               </div>
               <Badge s={i.effectiveStatus} />
-              {i.effectiveStatus !== "pagada" && <button onClick={() => onPay(i)} className="btn-primary !px-4 !py-2 !text-xs"><Banknote size={14} /> Registrar pago</button>}
+              {isAsesor && i.effectiveStatus !== "pagada" && <button onClick={() => onPay(i)} className="btn-primary !px-4 !py-2 !text-xs"><Banknote size={14} /> Registrar pago</button>}
             </div>
           </div>
         ))}
@@ -748,25 +849,30 @@ function InstallmentsView({ insts, filter, setFilter, onPay }: { insts: Inst[]; 
   );
 }
 
-function PayModal({ inst, onClose, onSave }: { inst: Inst | null; onClose: () => void; onSave: (i: Inst, a: number, m: string) => void }) {
-  const [amount, setAmount] = useState(0);
+function PayModal({ inst, onClose, onSave }: { inst: Inst | null; onClose: () => void; onSave: (i: Inst, a: number, m: string, forgiven: number, notes: string) => void }) {
+  const [amount, setAmount] = useState(() => inst?.totalBalance || 0);
+  const [amountEdited, setAmountEdited] = useState(false);
+  const [forgiven, setForgiven] = useState(0);
   const [method, setMethod] = useState("transferencia");
-  useEffect(() => { if (inst) setAmount(Number(inst.total) + inst.computedPenalty - Number(inst.paidAmount)); }, [inst]);
+  const [notes, setNotes] = useState("");
   if (!inst) return null;
   const cur = inst.credit?.currencySnapshot || "USD";
-  const remaining = Number(inst.total) + inst.computedPenalty - Number(inst.paidAmount);
   return (
     <Modal open={!!inst} onClose={onClose} title={`Pago — Cuota ${inst.number}`}>
-      <form onSubmit={(e) => { e.preventDefault(); onSave(inst, Number(amount), method); }} className="space-y-4">
+      <form onSubmit={(e) => { e.preventDefault(); onSave(inst, Number(amount), method, Number(forgiven), notes); }} className="space-y-4">
         <div className="rounded-2xl bg-slate-50 p-4 text-sm">
           <p className="flex justify-between"><span className="text-slate-500">Total cuota</span><b>{fmtMoney(inst.total, cur)}</b></p>
-          {inst.computedPenalty > 0 && <p className="mt-1 flex justify-between text-rose-700"><span>Punitorio ({inst.daysOverdue} días)</span><b>+{fmtMoney(inst.computedPenalty, cur)}</b></p>}
-          <p className="mt-1 flex justify-between"><span className="text-slate-500">Ya pagado</span><b>{fmtMoney(inst.paidAmount, cur)}</b></p>
-          <p className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-base"><span className="font-bold">Saldo</span><b className="text-teal-700">{fmtMoney(remaining, cur)}</b></p>
+          <p className="mt-1 flex justify-between"><span className="text-slate-500">Saldo de cuota</span><b>{fmtMoney(inst.baseBalance, cur)}</b></p>
+          <p className="mt-1 flex justify-between text-rose-700"><span>Punitorio pendiente ({inst.daysOverdue} días)</span><b>{fmtMoney(inst.computedPenalty, cur)}</b></p>
+          <p className="mt-1 flex justify-between"><span className="text-slate-500">Pagos recibidos</span><b>{fmtMoney(inst.paidAmount, cur)}</b></p>
+          <p className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-base"><span className="font-bold">Saldo total</span><b className="text-teal-700">{fmtMoney(inst.totalBalance, cur)}</b></p>
         </div>
-        <div><label className="lbl">Monto a pagar ({cur})</label><input className="input" type="number" step="0.01" min={0} required value={amount} onChange={(e) => setAmount(Number(e.target.value))} /></div>
+        <p className="text-xs text-slate-500">El pago se aplicará primero a punitorios, después a la cuota y luego a las cuotas siguientes.</p>
+        <div><label className="lbl">Punitorios a perdonar ({cur})</label><input className="input" type="number" step="0.01" min={0} max={inst.computedPenalty} value={forgiven} onChange={(e) => { const nextForgiven = Number(e.target.value); setForgiven(nextForgiven); if (!amountEdited) setAmount(Math.max(0, inst.totalBalance - nextForgiven)); }} /></div>
+        <div><label className="lbl">Monto recibido ({cur})</label><input className="input" type="number" step="0.01" min={0} value={amount} onChange={(e) => { setAmount(Number(e.target.value)); setAmountEdited(true); }} /></div>
         <div><label className="lbl">Método</label><select className="input" value={method} onChange={(e) => setMethod(e.target.value)}><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="debito">Débito automático</option></select></div>
-        <div className="flex gap-2"><button type="button" onClick={onClose} className="btn-ghost flex-1">Cancelar</button><button className="btn-primary flex-1"><Check size={16} /> Confirmar pago</button></div>
+        <div><label className="lbl">Nota de gestión (opcional)</label><textarea className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Motivo del perdón o referencia del pago" /></div>
+        <div className="flex gap-2"><button type="button" onClick={onClose} className="btn-ghost flex-1">Cancelar</button><button disabled={amount <= 0 && forgiven <= 0} className="btn-primary flex-1 disabled:cursor-not-allowed disabled:opacity-50"><Check size={16} /> Confirmar pago</button></div>
       </form>
     </Modal>
   );
@@ -774,16 +880,21 @@ function PayModal({ inst, onClose, onSave }: { inst: Inst | null; onClose: () =>
 
 // ─── Simulador ───
 function Simulator({ lines }: { lines: Line[] }) {
-  const [lineId, setLineId] = useState("");
+  const [lineId, setLineId] = useState(() => String(lines.find((item) => item.isActive)?.id || ""));
+  const [productId, setProductId] = useState(() => {
+    const firstLine = lines.find((item) => item.isActive);
+    return firstLine?.productType === "product" ? String(firstLine.products[0]?.id || "") : "";
+  });
   const [amount, setAmount] = useState(3000);
   const [months, setMonths] = useState(12);
-  useEffect(() => { if (!lineId && lines[0]) setLineId(String(lines[0].id)); }, [lines, lineId]);
   const line = lines.find((l) => String(l.id) === lineId);
+  const selectedProduct = line?.products.find((product) => String(product.id) === productId);
+  const simulationAmount = line?.productType === "product" ? Number(selectedProduct?.price || 0) : Number(amount) || 0;
   const sched = useMemo(() => {
-    if (!line) return [];
-    const start = new Date(); start.setDate(Number(line.dueDay)); if (start <= new Date()) start.setMonth(start.getMonth() + 1);
-    return buildSchedule(Number(amount) || 0, Number(line.annualRate), Number(months) || 1, Number(line.dueDay), start);
-  }, [line, amount, months]);
+    if (!line || simulationAmount <= 0) return [];
+    const start = new Date();
+    return buildSchedule(simulationAmount, Number(line.annualRate), Number(months) || 1, Number(line.dueDay), start, line.repaymentFrequency, line.firstDueMinimumDays, line.repaymentFrequency === "biweekly" ? Number(line.monthlyRate) : undefined);
+  }, [line, simulationAmount, months]);
   const cuota = sched[0]?.total || 0;
   const total = sched.reduce((a, s) => a + s.total, 0);
   return (
@@ -792,17 +903,18 @@ function Simulator({ lines }: { lines: Line[] }) {
         <div className="card h-fit p-6">
           <h3 className="font-display flex items-center gap-2 font-extrabold"><Calculator size={19} className="text-teal-700" /> Simulador de cuotas</h3>
           <div className="mt-5 space-y-4">
-            <div><label className="lbl">Línea</label><select className="input" value={lineId} onChange={(e) => setLineId(e.target.value)}>{lines.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.currency})</option>)}</select></div>
-            <div><label className="lbl">Monto {line ? `(${line.currency})` : ""}</label><input className="input" type="number" value={amount} onChange={(e) => setAmount(Number(e.target.value))} /></div>
-            <div><label className="lbl">Plazo: {months} cuotas</label><input type="range" min={3} max={60} value={months} onChange={(e) => setMonths(Number(e.target.value))} className="w-full accent-teal-700" /></div>
+            <div><label className="lbl">Línea</label><select className="input" value={lineId} onChange={(e) => { const nextLine = lines.find((item) => String(item.id) === e.target.value); setLineId(e.target.value); setProductId(nextLine?.productType === "product" ? String(nextLine.products[0]?.id || "") : ""); }}>{lines.filter((item) => item.isActive).map((l) => <option key={l.id} value={l.id}>{l.name} ({l.currency})</option>)}</select></div>
+            {line?.productType === "product" && <div><label className="lbl">Producto</label><select className="input" value={productId} onChange={(e) => setProductId(e.target.value)}><option value="">Seleccioná un producto…</option>{line.products.map((product) => <option key={product.id} value={product.id}>{product.name} · {fmtMoney(product.price, line.currency)}</option>)}</select></div>}
+            <div><label className="lbl">{line?.productType === "product" ? "Precio financiado" : "Monto"} {line ? `(${line.currency})` : ""}</label><input className="input" type="number" min={line?.minAmount || 0} max={line?.maxAmount} readOnly={line?.productType === "product"} value={line?.productType === "product" ? (selectedProduct?.price || "") : amount} onChange={(e) => setAmount(Number(e.target.value))} /></div>
+            <div><label className="lbl">Plazo: {months} cuotas</label><input type="range" min={line?.minTerm || 3} max={line?.maxTerm || 60} value={months} onChange={(e) => setMonths(Number(e.target.value))} className="w-full accent-teal-700" /></div>
             {line && <div className="rounded-2xl bg-slate-900 p-5 text-white">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Cuota mensual</p>
+              <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Cuota {line.repaymentFrequency === "biweekly" ? "quincenal" : "mensual"}</p>
               <p className="font-display mt-1 text-3xl font-extrabold text-teal-300">{fmtMoney(cuota, line.currency)}</p>
               <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                 <div className="rounded-xl bg-white/10 p-2.5"><p className="text-slate-400">Total</p><p className="font-extrabold">{fmtMoney(total, line.currency)}</p></div>
                 <div className="rounded-xl bg-white/10 p-2.5"><p className="text-slate-400">Interés</p><p className="font-extrabold">{fmtMoney(total - Number(amount), line.currency)}</p></div>
               </div>
-              <p className="mt-3 text-[11px] text-slate-400">Tasa {line.annualRate}% TEA · Vence día {line.dueDay} · Punitorio {line.penaltyDailyRate}%/día</p>
+              <p className="mt-3 text-[11px] text-slate-400">Tasa {line.annualRate}% TEA · {line.repaymentFrequency === "biweekly" ? "Vence 15 y fin de mes" : `Vence día ${line.dueDay}`} · Primer vencimiento mínimo {line.firstDueMinimumDays} días</p>
             </div>}
           </div>
         </div>

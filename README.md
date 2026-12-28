@@ -1,6 +1,6 @@
 # CrediGest — Gestión de Créditos Personales (Mobile-First)
 
-Aplicación full-stack construida con **Next.js 16 (App Router)**, **TypeScript**, **Tailwind CSS v4** y **Drizzle ORM**, diseñada con esquema SQL portable para **MariaDB** y **PostgreSQL**.
+Aplicación full-stack construida con **Next.js 16 (App Router)**, **TypeScript**, **Tailwind CSS v4**, **Drizzle ORM** y **MariaDB**.
 
 ---
 
@@ -8,7 +8,7 @@ Aplicación full-stack construida con **Next.js 16 (App Router)**, **TypeScript*
 
 - **Node.js 20 LTS** o superior (`node -v`)
 - **npm 10+** (`npm -v`)
-- **Docker Desktop** (recomendado para levantar la base de datos en 1 comando) — o una instancia local de PostgreSQL / MariaDB.
+- **Docker Compose** (recomendado para levantar MariaDB en un comando) — o una instancia local de MariaDB.
 
 ---
 
@@ -33,24 +33,24 @@ cp .env.example .env
 Verificá que `.env` tenga:
 
 ```env
-DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app_db
-AUTH_SECRET=mi-clave-secreta-local-super-segura-2026
+DATABASE_URL=mysql://credigest:credigest_password@127.0.0.1:3306/app_db
+AUTH_SECRET=replace-this-with-a-long-random-secret
 ```
 
 ### 3. Levantar la base de datos local
 
-Si tenés **Docker**:
+El servicio predeterminado de Docker Compose levanta **MariaDB 11.4**:
 
 ```bash
 docker compose up -d
 ```
 
-Si usás **PostgreSQL instalado localmente** sin Docker, creá la base `app_db` y ajustá usuario/contraseña en `.env` y `drizzle.config.json`.
+Para otra instancia MariaDB, actualizá `DATABASE_URL` en `.env` y la URL de conexión en `drizzle.config.json`.
 
 ### 4. Crear las tablas con Drizzle
 
 ```bash
-npx drizzle-kit push
+npx drizzle-kit migrate
 ```
 
 ### 5. Iniciar el servidor de desarrollo
@@ -60,7 +60,7 @@ npm run dev
 ```
 
 Abrí **http://localhost:3000** en tu navegador.
-Al abrir la aplicación por primera vez, el sistema ejecuta automáticamente el **seed de datos demo** (usuarios, 4 líneas en USD/VES/ARS, clientes, créditos y cuotas con mora).
+Al abrir la aplicación por primera vez, el sistema ejecuta el **seed demo** si la base está vacía. Incluye líneas de efectivo y una línea de financiación de celulares con productos.
 
 ---
 
@@ -88,29 +88,23 @@ Podés usar los botones de **Acceso rápido en 1 clic** en la pantalla inicial o
 
 ---
 
-## Opción B — Correr con MariaDB en local
+## Cambios de esquema
 
-El esquema de datos fue diseñado sin tipos exclusivos (sin JSONB ni arrays ni enums propietarios, y usando `DECIMAL(14,2)` para montos y `DECIMAL(8,4)` para tasas).
-
-1. **Levantar MariaDB 11 con Docker** (carga automáticamente `db/mariadb.sql` al iniciar):
+El esquema vive en `src/db/schema.ts` y las migraciones SQL versionadas en `drizzle/`. Para generar una migración nueva:
 
 ```bash
-docker compose --profile mariadb up -d mariadb
+npx drizzle-kit generate --name descripcion_del_cambio
 ```
 
-*(O importá manualmente `db/mariadb.sql` en tu servidor MariaDB / XAMPP / HeidiSQL / DBeaver).*
+Aplicá las migraciones con `npx drizzle-kit migrate`. Las líneas existentes conservan sus días configurados y se consideran mensuales; las nuevas permiten frecuencia mensual o quincenal, mínimo configurable hasta el primer vencimiento y días de gracia.
 
-2. **Instalar el driver MySQL/MariaDB**:
+Los créditos guardan snapshots de frecuencia, tasas y gracia. Para cuotas quincenales se usa la TEM configurada en cada período; las mensuales mantienen la TEA efectiva convertida a mensual. Los punitorios son simples sobre el saldo base impago y no se capitalizan. Los pagos se aplican primero a punitorios, después a la cuota y luego a las cuotas siguientes; los perdones parciales o totales quedan auditados por usuario, fecha y nota.
+
+Las pruebas de calendario y cobranza usan funciones puras, sin conexión a la base:
 
 ```bash
-npm install mysql2
+npm test
 ```
-
-3. **Actualizar conexión y dialecto**:
-   - En `.env`: `DATABASE_URL=mysql://credigest:credigest_password@127.0.0.1:3306/app_db`
-   - En `drizzle.config.json`: cambiar `"dialect": "mysql"` y la URL a `mysql://...`
-   - En `src/db/index.ts`: usar `drizzle` de `drizzle-orm/mysql2` con `mysql.createPool(process.env.DATABASE_URL)`
-   - En `src/db/schema.ts`: cambiar los constructores de `drizzle-orm/pg-core` (`pgTable`, `serial`) a sus equivalentes directos de `drizzle-orm/mysql-core` (`mysqlTable`, `serial` / `int().autoincrement()`). Nota: en MariaDB los `insert` no usan `.returning()`, sino `$returningId()`.
 
 ---
 

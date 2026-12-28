@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { users, clients } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { hashPassword, setSession } from "@/lib/auth";
 
 export async function POST(req: Request) {
@@ -12,10 +12,11 @@ export async function POST(req: Request) {
   const exists = await db.select({ id: users.id }).from(users).where(eq(users.email, email.toLowerCase().trim())).limit(1);
   if (exists.length) return NextResponse.json({ error: "Ya existe un usuario con ese email" }, { status: 409 });
   const r = role === "asesor" ? "asesor" : "cliente";
-  const [u] = await db.insert(users).values({
+  const [insertedUser] = await db.insert(users).values({
     email: email.toLowerCase().trim(), passwordHash: hashPassword(password),
     fullName, role: r, dni: dni || null,
-  }).returning();
+  }).$returningId();
+  const [u] = await db.select().from(users).where(eq(users.id, insertedUser.id)).limit(1);
   // Si es cliente, crear ficha de cliente vinculada
   if (r === "cliente" && dni) {
     const parts = fullName.trim().split(/\s+/);
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
     await db.insert(clients).values({
       dni, firstName, lastName, email: email.toLowerCase().trim(),
       phone: phone || "—", address: address || null, rif: rif || null, userId: u.id,
-    }).onConflictDoNothing();
+    }).onDuplicateKeyUpdate({ set: { dni: sql`dni` } });
   }
   await setSession(u.id);
   return NextResponse.json({ user: { id: u.id, email: u.email, fullName: u.fullName, role: u.role, dni: u.dni } });
