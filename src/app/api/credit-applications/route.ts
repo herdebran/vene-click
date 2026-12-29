@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { clients, creditApplications, creditLineProducts, creditLines, credits, installments, users } from "@/db/schema";
+import { accountMovements, moneyAccounts, clients, creditApplications, creditLineProducts, creditLines, credits, installments, users } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 import { ensureSeed } from "@/lib/seed";
 import { buildSchedule } from "@/lib/finance";
 import { normalizeApplicantEmail, resolveApplicantIdentity, validateApprovedConditions } from "@/lib/credit-applications";
+import { validateOperatingAccount } from "@/lib/accounts";
 
 class ApplicationError extends Error {
   constructor(message: string, readonly status: number) {
@@ -127,7 +128,7 @@ export async function PUT(req: Request) {
   try {
     const result = await db.transaction(async (tx) => {
       const [application] = await tx.select().from(creditApplications)
-        .where(eq(creditApplications.id, id)).limit(1);
+        .where(eq(creditApplications.id, id)).limit(1).for("update");
       if (!application) throw new ApplicationError("Solicitud no encontrada", 404);
       if (application.status !== "pendiente") throw new ApplicationError("La solicitud ya fue resuelta", 409);
       const now = new Date();
@@ -156,6 +157,16 @@ export async function PUT(req: Request) {
         minTerm: application.minTermSnapshot, maxTerm: application.maxTermSnapshot,
       });
       if (conditionsError) throw new ApplicationError(conditionsError, 400);
+
+      let disbursementAccountId: number | null = null;
+      if (line.productType === "cash") {
+        const accountId = Number(body.accountId);
+        if (!Number.isInteger(accountId) || accountId <= 0) throw new ApplicationError("Seleccioná la cuenta de desembolso", 400);
+        const [moneyAccount] = await tx.select().from(moneyAccounts).where(eq(moneyAccounts.id, accountId)).for("update");
+        const accountError = validateOperatingAccount(moneyAccount, application.currencySnapshot);
+        if (accountError) throw new ApplicationError(accountError, 400);
+        disbursementAccountId = accountId;
+      }
 
       let approvedProductId: number | null = null;
       let approvedProductNameSnapshot: string | null = null;
@@ -234,6 +245,12 @@ export async function PUT(req: Request) {
         graceDaysSnapshot: application.graceDaysSnapshot, startDate, notes: application.notes,
         reviewedBy: me.id, updatedAt: now,
       }).$returningId();
+      if (disbursementAccountId !== null) {
+        await tx.insert(accountMovements).values({
+          accountId: disbursementAccountId, direction: "egreso", amount: approvedAmount.toFixed(2),
+          occurredAt: now, source: "desembolso", creditId: createdCredit.id, createdBy: me.id,
+        });
+      }
       await tx.insert(installments).values(schedule.map((row) => ({
         creditId: createdCredit.id, number: row.number, dueDate: row.dueDate,
         principal: String(row.principal), interest: String(row.interest), total: String(row.total),

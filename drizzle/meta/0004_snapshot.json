@@ -461,8 +461,8 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "credit_applications_approved_product_id_credit_line_products_id_fk": {
-          "name": "credit_applications_approved_product_id_credit_line_products_id_fk",
+        "credit_applications_approved_product_fk": {
+          "name": "credit_applications_approved_product_fk",
           "tableFrom": "credit_applications",
           "tableTo": "credit_line_products",
           "columnsFrom": [

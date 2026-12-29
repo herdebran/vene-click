@@ -47,7 +47,7 @@ ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_applicant_
 ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_submitted_by_user_id_users_id_fk` FOREIGN KEY (`submitted_by_user_id`) REFERENCES `users`(`id`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_credit_line_id_credit_lines_id_fk` FOREIGN KEY (`credit_line_id`) REFERENCES `credit_lines`(`id`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_product_id_credit_line_products_id_fk` FOREIGN KEY (`product_id`) REFERENCES `credit_line_products`(`id`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_approved_product_id_credit_line_products_id_fk` FOREIGN KEY (`approved_product_id`) REFERENCES `credit_line_products`(`id`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_approved_product_fk` FOREIGN KEY (`approved_product_id`) REFERENCES `credit_line_products`(`id`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_credit_id_credits_id_fk` FOREIGN KEY (`credit_id`) REFERENCES `credits`(`id`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `credit_applications` ADD CONSTRAINT `credit_applications_reviewed_by_users_id_fk` FOREIGN KEY (`reviewed_by`) REFERENCES `users`(`id`) ON DELETE no action ON UPDATE no action;
 --> statement-breakpoint

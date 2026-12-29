@@ -64,6 +64,32 @@ Al abrir la aplicación por primera vez, el sistema ejecuta el **seed demo** si 
 
 ---
 
+## Cuentas y movimientos
+
+Después de actualizar el código, ejecutar `npx drizzle-kit migrate` para crear
+las tablas de cuentas, rubros y movimientos antes de usar esta funcionalidad.
+
+- Solo los asesores acceden a **Cuentas**, sus saldos, rubros y movimientos.
+- Cada cuenta tiene una moneda fija (USD, VES o ARS). Se permiten varias cuentas
+	por moneda y saldos negativos.
+- Las cuentas sin movimientos pueden eliminarse. Las cuentas con historial solo
+	pueden desactivarse; conservan sus movimientos y no admiten nuevas operaciones.
+- Los movimientos manuales requieren fecha, importe positivo con hasta dos
+	decimales y rubro seleccionable. El comentario es opcional y pueden crearse
+	nuevos rubros desde el formulario. El saldo inicial se registra como un ingreso
+	o egreso manual con su rubro correspondiente.
+- Aprobar un crédito en efectivo requiere una cuenta activa de la misma moneda
+	y registra un egreso por el importe aprobado. Los créditos de producto no
+	generan desembolso ni requieren cuenta de origen.
+- Los cobros requieren una cuenta activa de la moneda del crédito. Se registra
+	un único ingreso por el dinero recibido, aunque se distribuya entre cuotas.
+	Los punitorios condonados no incrementan el saldo.
+- Los movimientos no se editan ni eliminan. Los ajustes manuales se registran
+	como nuevos ingresos o egresos, conservando el historial original.
+- El saldo se calcula con la suma de ingresos menos egresos, sin mezclar monedas.
+	Los movimientos automáticos y la operación que los origina se confirman en una
+	misma transacción.
+
 ## Probar desde tu celular en la misma red Wi-Fi (Mobile-First)
 
 1. Averiguá la IP local de tu PC (por ejemplo `192.168.1.45` con `ipconfig` en Windows o `ip a` / `ifconfig` en Linux/Mac).

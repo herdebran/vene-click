@@ -8,6 +8,7 @@ import {
   PiggyBank, History, Menu, Smartphone
 } from "lucide-react";
 import { fmtMoney, fmtDate, CURRENCIES, buildSchedule } from "@/lib/finance";
+import AccountsView, { AccountSelect, type MoneyAccount } from "./accounts-view";
 
 // ─── Tipos ───
 type User = { id: number; email: string; fullName: string; role: string; dni: string | null };
@@ -20,7 +21,7 @@ type PaymentRecord = { id: number; paymentBatchId: string | null; amount: string
 type Inst = { id: number; creditId: number; number: number; dueDate: string; principal: string; interest: string; total: string; penalty: string; paidAmount: string; basePaidAmount: string; penaltyPaidAmount: string; penaltyForgivenAmount: string; status: string; paidDate: string | null; credit: Credit | null; client: Client | null; daysOverdue: number; computedPenalty: number; baseBalance: number; totalBalance: number; effectiveStatus: string; paymentHistory: PaymentRecord[] };
 type Stats = { totalCredits: number; active: number; pending: number; totalClients: number; totalLines: number; overdueCount: number; totalMora: number; collected: number; pendingTotal: number; byCurrency: Record<string, { count: number; amount: number }>; totalPayments: number };
 
-type View = "dashboard" | "solicitudes" | "lineas" | "clientes" | "creditos" | "cuotas" | "simulador";
+type View = "dashboard" | "solicitudes" | "lineas" | "clientes" | "creditos" | "cuotas" | "simulador" | "cuentas";
 
 const STATUS_BADGE: Record<string, string> = {
   pendiente: "badge-amber", aprobado: "badge-blue", activo: "badge-green", rechazado: "badge-red", cancelado: "badge-slate",
@@ -77,6 +78,7 @@ export default function Home() {
   const [credits, setCredits] = useState<Credit[]>([]);
   const [insts, setInsts] = useState<Inst[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
+  const [accounts, setAccounts] = useState<MoneyAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
@@ -97,6 +99,24 @@ export default function Home() {
   const showToast = (msg: string, ok = true) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 3500); };
 
   // 3. CALLBACKS Y EFECTOS
+  const loadAccounts = useCallback(async () => {
+    const response = await fetch("/api/accounts");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Error cargando cuentas");
+    setAccounts(result.accounts || []);
+  }, []);
+
+  useEffect(() => {
+    if (user?.role !== "asesor") return;
+    let cancelled = false;
+    fetch("/api/accounts").then(async (response) => {
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Error cargando cuentas");
+      if (!cancelled) setAccounts(result.accounts || []);
+    }).catch(() => { if (!cancelled) showToast("Error cargando cuentas", false); });
+    return () => { cancelled = true; };
+  }, [user?.role]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -122,11 +142,11 @@ export default function Home() {
     }).catch(() => setAuthLoading(false));
   }, [loadAll]);
 
-  const logout = async () => { await fetch("/api/auth/logout", { method: "POST" }); setUser(null); setView("dashboard"); };
+  const logout = async () => { await fetch("/api/auth/logout", { method: "POST" }); setUser(null); setAccounts([]); setView("dashboard"); };
 
-  const registerPayment = async (inst: Inst, amount: number, method: string, penaltyForgiven: number, notes: string) => {
-    const r = await fetch("/api/installments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ installmentId: inst.id, amount, method, penaltyForgiven, notes }) });
-    if (r.ok) { showToast("Pago y asignaciones registrados correctamente"); setPayInst(null); loadAll(); }
+  const registerPayment = async (inst: Inst, amount: number, method: string, penaltyForgiven: number, notes: string, accountId: number) => {
+    const r = await fetch("/api/installments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ installmentId: inst.id, amount, method, penaltyForgiven, notes, accountId }) });
+    if (r.ok) { showToast("Pago y asignaciones registrados correctamente"); setPayInst(null); loadAll(); void loadAccounts().catch(() => showToast("Error actualizando cuentas", false)); }
     else { const result = await r.json().catch(() => ({})); showToast(result.error || "No se pudo registrar el pago", false); }
   };
 
@@ -171,6 +191,7 @@ export default function Home() {
     { id: "simulador" as View, label: "Simulador", icon: Calculator },
     { id: "lineas" as View, label: "Líneas", icon: Landmark, asesorOnly: true },
     { id: "clientes" as View, label: "Clientes", icon: Users, asesorOnly: true },
+    { id: "cuentas" as View, label: "Cuentas", icon: Wallet, asesorOnly: true },
   ].filter((n) => !n.asesorOnly || isAsesor);
 
   // 5. RETURNS CONDICIONALES (Después de todos los hooks)
@@ -239,14 +260,15 @@ export default function Home() {
               {view === "creditos" && <CreditsView credits={filteredCredits} filter={creditFilter} setFilter={setCreditFilter} onDetail={setDetailCredit} onNew={() => setApplicationModal(true)} />}
               {view === "cuotas" && <InstallmentsView insts={filteredInsts} filter={instFilter} setFilter={setInstFilter} onPay={setPayInst} isAsesor={isAsesor} />}
               {view === "simulador" && <Simulator lines={lines} />}
+              {isAsesor && view === "cuentas" && <AccountsView accounts={accounts} onChanged={loadAccounts} />}
             </>
           )}
         </main>
       </div>
 
       <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-xl lg:hidden">
-        <div className={`mx-auto grid max-w-lg ${navItems.length <= 4 ? "grid-cols-4" : "grid-cols-5"}`}>
-          {navItems.map((n) => (
+        <div className="mx-auto grid max-w-lg" style={{ gridTemplateColumns: `repeat(${Math.min(navItems.length, 5)}, minmax(0, 1fr))` }}>
+          {navItems.slice(0, 5).map((n) => (
             <button key={n.id} onClick={() => setView(n.id)} className={`relative flex flex-col items-center gap-1 py-2.5 text-[10px] font-bold ${view === n.id ? "text-teal-700" : "text-slate-400"}`}>
               {view === n.id && <span className="absolute top-0 h-0.5 w-8 rounded-full bg-teal-600" />}
               <n.icon size={21} />{n.label.split(" ")[0]}
@@ -271,13 +293,13 @@ export default function Home() {
         if (r.ok) { showToast("Solicitud enviada correctamente"); setApplicationModal(false); await loadAll(); setView("solicitudes"); }
         else { const result = await r.json().catch(() => ({})); showToast(result.error || "No se pudo enviar la solicitud", false); }
       }} />
-      <ApplicationReviewModal key={reviewApplication?.id ?? "closed"} application={reviewApplication} onClose={() => setReviewApplication(null)} onResolve={async (payload: any) => {
+      {isAsesor && <ApplicationReviewModal accounts={accounts} key={reviewApplication?.id ?? "closed"} application={reviewApplication} onClose={() => setReviewApplication(null)} onResolve={async (payload: any) => {
         const r = await fetch("/api/credit-applications", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        if (r.ok) { showToast(payload.action === "approve" ? "Solicitud aceptada y crédito creado" : "Solicitud rechazada"); setReviewApplication(null); loadAll(); }
+        if (r.ok) { showToast(payload.action === "approve" ? "Solicitud aceptada y crédito creado" : "Solicitud rechazada"); setReviewApplication(null); loadAll(); void loadAccounts().catch(() => showToast("Error actualizando cuentas", false)); }
         else { const result = await r.json().catch(() => ({})); showToast(result.error || "No se pudo resolver la solicitud", false); }
-      }} />
+      }} />}
       <DetailModal credit={detailCredit} insts={insts.filter((i) => i.creditId === detailCredit?.id)} onClose={() => setDetailCredit(null)} onPay={setPayInst} isAsesor={isAsesor} />
-      <PayModal key={payInst?.id ?? "closed"} inst={payInst} onClose={() => setPayInst(null)} onSave={registerPayment} />
+      {isAsesor && <PayModal accounts={accounts} key={payInst?.id ?? "closed"} inst={payInst} onClose={() => setPayInst(null)} onSave={registerPayment} />}
 
       {toast && <div className={`toast fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 lg:bottom-8 ${toast.ok ? "bg-slate-900" : "bg-rose-600"} flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-2xl`}>{toast.ok ? <BadgeCheck size={18} /> : <XCircle size={18} />}{toast.msg}</div>}
     </div>
@@ -738,7 +760,8 @@ function ApplicationModal({ open, onClose, lines, clients, isAsesor, user, onSav
   );
 }
 
-function ApplicationReviewModal({ application, onClose, onResolve }: { application: Application | null; onClose: () => void; onResolve: (payload: any) => void }) {
+function ApplicationReviewModal({ application, accounts, onClose, onResolve }: { application: Application | null; accounts: MoneyAccount[]; onClose: () => void; onResolve: (payload: any) => void }) {
+  const [accountId, setAccountId] = useState("");
   const [form, setForm] = useState(() => application ? {
     applicantEmail: application.applicantEmail, dni: application.dni,
     approvedAmount: Number(application.requestedAmount), approvedTerm: application.requestedTerm,
@@ -752,7 +775,7 @@ function ApplicationReviewModal({ application, onClose, onResolve }: { applicati
   return (
     <Modal open={!!application} onClose={onClose} title={`Revisar solicitud #${application.id}`} large>
       <form onSubmit={(event) => { event.preventDefault(); onResolve({
-        id: application.id, action: "approve", ...form,
+        id: application.id, action: "approve", ...form, accountId: accountId ? Number(accountId) : undefined,
         approvedProductId: form.approvedProductId ? Number(form.approvedProductId) : undefined,
       }); }} className="space-y-4">
         <div className="rounded-xl bg-slate-50 p-4"><p className="font-extrabold">{application.firstName} {application.lastName} · DNI {application.dni}</p><p className="text-xs text-slate-500">{line?.name} · Pedido {fmtMoney(application.requestedAmount, application.currencySnapshot)} · {application.requestedTerm} cuotas</p></div>
@@ -763,6 +786,7 @@ function ApplicationReviewModal({ application, onClose, onResolve }: { applicati
           {line?.productType === "product" && <div className="col-span-2"><label className="lbl">Producto aprobado</label><select className="input" required value={form.approvedProductId} onChange={(event) => set("approvedProductId", event.target.value)}><option value="">Elegí producto…</option>{originalProductAvailable && <option value={application.productId!}>{application.productNameSnapshot} · solicitado</option>}{products.map((item) => <option key={item.id} value={item.id}>{item.name} · {fmtMoney(item.price, line.currency)}</option>)}</select></div>}
           <div className="col-span-2"><label className="lbl">Importe aprobado ({application.currencySnapshot})</label><input className="input" type="number" step="0.01" min={Number(application.minAmountSnapshot)} max={Number(application.maxAmountSnapshot)} required value={form.approvedAmount} onChange={(event) => set("approvedAmount", Number(event.target.value))} /><p className="mt-1 text-xs text-slate-500">El asesor puede ajustar el importe, incluso en solicitudes con producto asociado.</p></div>
         </div>
+        {line?.productType === "cash" && <AccountSelect accounts={accounts} currency={application.currencySnapshot} value={accountId} onChange={setAccountId} label="Cuenta de desembolso" />}
         <div><label className="lbl">Nota interna de resolución</label><textarea className="input" rows={2} value={form.reviewNotes} onChange={(event) => set("reviewNotes", event.target.value)} placeholder="Solo visible para asesores" /></div>
         <div className="flex flex-wrap gap-2"><button type="button" onClick={onClose} className="btn-ghost flex-1">Volver</button><button type="button" onClick={() => onResolve({ id: application.id, action: "reject", reviewNotes: form.reviewNotes })} className="btn-danger flex-1">Rechazar</button><button className="btn-primary flex-1"><Check size={16} /> Aceptar y crear crédito</button></div>
       </form>
@@ -849,7 +873,8 @@ function InstallmentsView({ insts, filter, setFilter, onPay, isAsesor }: { insts
   );
 }
 
-function PayModal({ inst, onClose, onSave }: { inst: Inst | null; onClose: () => void; onSave: (i: Inst, a: number, m: string, forgiven: number, notes: string) => void }) {
+function PayModal({ inst, accounts, onClose, onSave }: { inst: Inst | null; accounts: MoneyAccount[]; onClose: () => void; onSave: (i: Inst, a: number, m: string, forgiven: number, notes: string, accountId: number) => void }) {
+  const [accountId, setAccountId] = useState("");
   const [amount, setAmount] = useState(() => inst?.totalBalance || 0);
   const [amountEdited, setAmountEdited] = useState(false);
   const [forgiven, setForgiven] = useState(0);
@@ -859,7 +884,7 @@ function PayModal({ inst, onClose, onSave }: { inst: Inst | null; onClose: () =>
   const cur = inst.credit?.currencySnapshot || "USD";
   return (
     <Modal open={!!inst} onClose={onClose} title={`Pago — Cuota ${inst.number}`}>
-      <form onSubmit={(e) => { e.preventDefault(); onSave(inst, Number(amount), method, Number(forgiven), notes); }} className="space-y-4">
+      <form onSubmit={(e) => { e.preventDefault(); onSave(inst, Number(amount), method, Number(forgiven), notes, Number(accountId)); }} className="space-y-4">
         <div className="rounded-2xl bg-slate-50 p-4 text-sm">
           <p className="flex justify-between"><span className="text-slate-500">Total cuota</span><b>{fmtMoney(inst.total, cur)}</b></p>
           <p className="mt-1 flex justify-between"><span className="text-slate-500">Saldo de cuota</span><b>{fmtMoney(inst.baseBalance, cur)}</b></p>
@@ -871,6 +896,7 @@ function PayModal({ inst, onClose, onSave }: { inst: Inst | null; onClose: () =>
         <div><label className="lbl">Punitorios a perdonar ({cur})</label><input className="input" type="number" step="0.01" min={0} max={inst.computedPenalty} value={forgiven} onChange={(e) => { const nextForgiven = Number(e.target.value); setForgiven(nextForgiven); if (!amountEdited) setAmount(Math.max(0, inst.totalBalance - nextForgiven)); }} /></div>
         <div><label className="lbl">Monto recibido ({cur})</label><input className="input" type="number" step="0.01" min={0} value={amount} onChange={(e) => { setAmount(Number(e.target.value)); setAmountEdited(true); }} /></div>
         <div><label className="lbl">Método</label><select className="input" value={method} onChange={(e) => setMethod(e.target.value)}><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="debito">Débito automático</option></select></div>
+        <AccountSelect accounts={accounts} currency={cur} value={accountId} onChange={setAccountId} label="Cuenta de cobro" />
         <div><label className="lbl">Nota de gestión (opcional)</label><textarea className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Motivo del perdón o referencia del pago" /></div>
         <div className="flex gap-2"><button type="button" onClick={onClose} className="btn-ghost flex-1">Cancelar</button><button disabled={amount <= 0 && forgiven <= 0} className="btn-primary flex-1 disabled:cursor-not-allowed disabled:opacity-50"><Check size={16} /> Confirmar pago</button></div>
       </form>

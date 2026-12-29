@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { db } from "@/db";
-import { installments, credits, clients, payments } from "@/db/schema";
+import { accountMovements, moneyAccounts, installments, credits, clients, payments } from "@/db/schema";
 import { eq, asc } from "drizzle-orm";
 import { getSessionUser } from "@/lib/auth";
 import { ensureSeed } from "@/lib/seed";
 import { calcAccruedPenalty, calculateInstallmentBalance, round2 } from "@/lib/finance";
 import { allocatePayment } from "@/lib/payments";
+import { moneyToCents, centsToMoney, validateOperatingAccount } from "@/lib/accounts";
 
 export async function GET(req: Request) {
   await ensureSeed();
@@ -64,6 +65,8 @@ export async function POST(req: Request) {
   const body = await req.json();
   const installmentId = Number(body.installmentId);
   const amount = Number(body.amount);
+  const amountCents = moneyToCents(body.amount);
+  const accountId = Number(body.accountId);
   const penaltyForgiven = Number(body.penaltyForgiven ?? 0);
   const methods = ["transferencia", "efectivo", "tarjeta", "debito"];
   if (!Number.isInteger(installmentId) || installmentId <= 0 || !Number.isFinite(amount) || amount < 0 || !Number.isFinite(penaltyForgiven) || penaltyForgiven < 0) {
@@ -72,19 +75,25 @@ export async function POST(req: Request) {
   if (body.method !== undefined && !methods.includes(body.method)) {
     return NextResponse.json({ error: "Método de pago no válido" }, { status: 400 });
   }
+  if (amountCents === null || !Number.isInteger(accountId) || accountId <= 0) {
+    return NextResponse.json({ error: "Monto válido (hasta dos decimales) y cuenta de cobro obligatorios" }, { status: 400 });
+  }
 
   const paymentBatchId = randomUUID();
   try {
     const result = await db.transaction(async (tx) => {
       const [selected] = await tx.select().from(installments).where(eq(installments.id, installmentId)).limit(1);
       if (!selected) throw new Error("Cuota no encontrada");
-      const [credit] = await tx.select().from(credits).where(eq(credits.id, selected.creditId)).limit(1);
+      const [credit] = await tx.select().from(credits).where(eq(credits.id, selected.creditId)).limit(1).for("update");
       if (!credit) throw new Error("Crédito no encontrado");
+      const [account] = await tx.select().from(moneyAccounts).where(eq(moneyAccounts.id, accountId)).for("update");
+      const accountError = validateOperatingAccount(account, credit.currencySnapshot);
+      if (accountError) throw new RangeError(accountError);
 
       const creditInstallments = await tx.select().from(installments)
-        .where(eq(installments.creditId, credit.id)).orderBy(asc(installments.dueDate));
+        .where(eq(installments.creditId, credit.id)).orderBy(asc(installments.dueDate)).for("update");
       const selectedIndex = creditInstallments.findIndex((item) => item.id === selected.id);
-      const paymentHistory = await tx.select().from(payments).where(eq(payments.creditId, credit.id));
+      const paymentHistory = await tx.select().from(payments).where(eq(payments.creditId, credit.id)).for("update");
       const now = new Date();
       const candidates = creditInstallments.slice(selectedIndex).map((inst) => {
         const installmentPayments = paymentHistory.filter((payment) => payment.installmentId === inst.id);
@@ -140,6 +149,13 @@ export async function POST(req: Request) {
         const [updated] = await tx.select().from(installments).where(eq(installments.id, inst.id)).limit(1);
         changed.push(updated);
         createdPayments.push(payment);
+      }
+      if (amountCents > 0) {
+        await tx.insert(accountMovements).values({
+          accountId, direction: "ingreso", amount: centsToMoney(amountCents), occurredAt: now,
+          source: "cobro", paymentBatchId, comment: typeof body.notes === "string" ? body.notes.trim() || null : null,
+          createdBy: me.id,
+        });
       }
       return { installments: changed, payments: createdPayments };
     });
