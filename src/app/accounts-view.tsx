@@ -10,7 +10,7 @@ export type MoneyAccount = {
 };
 type Category = { id: number; name: string };
 type Movement = {
-  id: number; direction: string; amount: string; occurredAt: string; comment: string | null;
+  id: number; direction: string; amount: string; balance: string; occurredAt: string; comment: string | null;
   source: string; categoryName: string | null; creditId: number | null;
   paymentBatchId: string | null; createdByName: string;
 };
@@ -55,6 +55,9 @@ export default function AccountsView({ accounts, onChanged }: { accounts: MoneyA
   const [editor, setEditor] = useState<MoneyAccount | "new" | null>(null);
   const [movementOpen, setMovementOpen] = useState(false);
   const [movements, setMovements] = useState<Movement[]>([]);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [historyBalances, setHistoryBalances] = useState<{ accountId: number; balance: string; openingBalance: string; closingBalance: string } | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
@@ -66,12 +69,18 @@ export default function AccountsView({ accounts, onChanged }: { accounts: MoneyA
   useEffect(() => {
     if (selectedId === null) return;
     let cancelled = false;
-    request(`/api/account-movements?accountId=${selectedId}`, "GET")
-      .then((result) => { if (!cancelled) setMovements(result.movements); })
+    const params = new URLSearchParams({ accountId: String(selectedId), from, to });
+    request(`/api/account-movements?${params}`, "GET")
+      .then((result) => { if (!cancelled) { setMovements(result.movements); setHistoryBalances({ accountId: selectedId, balance: result.balance, openingBalance: result.openingBalance, closingBalance: result.closingBalance }); } })
       .catch((failure) => { if (!cancelled) setError(failure.message); })
       .finally(() => { if (!cancelled) setHistoryLoading(false); });
     return () => { cancelled = true; };
-  }, [selectedId, revision]);
+  }, [selectedId, revision, from, to]);
+
+  function changeDates(nextFrom: string, nextTo: string) {
+    setFrom(nextFrom); setTo(nextTo); setMovements([]); setHistoryBalances(null); setError("");
+    setHistoryLoading(true);
+  }
 
   async function mutate(path: string, method: string, body: unknown) {
     setError(""); setSuccess(""); setBusy(true);
@@ -99,11 +108,11 @@ export default function AccountsView({ accounts, onChanged }: { accounts: MoneyA
       <table className="w-full text-left text-sm">
         <thead className="bg-slate-50 text-slate-500"><tr><th className="p-3">Cuenta</th><th className="p-3">Moneda</th><th className="p-3 text-right">Saldo</th><th className="p-3">Estado</th><th className="p-3 text-right">Acciones</th></tr></thead>
         <tbody>{visible.map((account) => <tr key={account.id} className={`border-t border-slate-100 ${selectedId === account.id ? "bg-teal-50" : ""}`}>
-          <td className="p-3"><button className="text-left font-bold text-teal-800 hover:underline" onClick={() => { setSelectedId(account.id); setMovements([]); setHistoryLoading(true); setRevision((value) => value + 1); }}>{account.name}</button><p className="max-w-64 break-words text-xs text-slate-500">{account.description}</p></td>
+          <td className="p-3"><button className="text-left font-bold text-teal-800 hover:underline" onClick={() => { setSelectedId(account.id); setMovements([]); setHistoryBalances(null); setError(""); setHistoryLoading(true); setRevision((value) => value + 1); }}>{account.name}</button><p className="max-w-64 break-words text-xs text-slate-500">{account.description}</p></td>
           <td className="p-3">{account.currency}</td><td className={`whitespace-nowrap p-3 text-right font-bold tabular-nums ${Number(account.balance) < 0 ? "text-rose-700" : "text-slate-900"}`}>{fmtMoney(account.balance, account.currency)}</td>
           <td className="p-3"><span className={`badge ${account.isActive ? "badge-green" : "badge-slate"}`}>{account.isActive ? "Activa" : "Inactiva"}</span></td>
           <td className="p-3"><div className="flex justify-end gap-1">
-            <button title="Ver movimientos" aria-label={`Ver movimientos de ${account.name}`} className="btn-ghost !p-2" onClick={() => { setSelectedId(account.id); setMovements([]); setHistoryLoading(true); setRevision((value) => value + 1); }}><History size={16} /></button>
+            <button title="Ver movimientos" aria-label={`Ver movimientos de ${account.name}`} className="btn-ghost !p-2" onClick={() => { setSelectedId(account.id); setMovements([]); setHistoryBalances(null); setError(""); setHistoryLoading(true); setRevision((value) => value + 1); }}><History size={16} /></button>
             <button title="Editar cuenta" aria-label={`Editar ${account.name}`} className="btn-ghost !p-2" onClick={() => setEditor(account)}><Pencil size={16} /></button>
             <button disabled={busy} title={account.isActive ? "Desactivar cuenta" : "Activar cuenta"} aria-label={`${account.isActive ? "Desactivar" : "Activar"} ${account.name}`} className="btn-ghost !p-2" onClick={() => { if (window.confirm(`${account.isActive ? "Desactivar" : "Activar"} la cuenta ${account.name}?`)) void mutate("/api/accounts", "PUT", { ...account, isActive: !account.isActive }); }}><Power size={16} /></button>
             <button disabled={busy || Number(account.movementCount) > 0} title={Number(account.movementCount) > 0 ? "Cuenta con movimientos: solo se puede desactivar" : "Eliminar cuenta"} aria-label={`Eliminar ${account.name}`} className="btn-ghost !p-2 text-rose-700 disabled:opacity-30" onClick={() => { if (window.confirm(`Eliminar la cuenta ${account.name}?`)) void mutate("/api/accounts", "DELETE", { id: account.id }); }}><Trash2 size={16} /></button>
@@ -113,13 +122,19 @@ export default function AccountsView({ accounts, onChanged }: { accounts: MoneyA
       {!visible.length && <p className="p-6 text-center text-sm text-slate-500">Sin cuentas {filter === "todas" ? "" : filter}.</p>}
     </div>
     {selected && <section className="space-y-4 border-t border-slate-200 pt-5">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-display text-lg font-bold">{selected.name}</h3><p className="text-sm text-slate-500">Saldo: <strong className={Number(selected.balance) < 0 ? "text-rose-700" : "text-slate-900"}>{fmtMoney(selected.balance, selected.currency)}</strong></p></div><button disabled={!selected.isActive} className="btn-primary disabled:opacity-40" onClick={() => setMovementOpen(true)}><Plus size={16} /> Nuevo movimiento</button></div>
-      <div className="overflow-x-auto border-y border-slate-200 bg-white"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-slate-500"><tr><th className="p-3">Fecha</th><th className="p-3">Rubro / origen</th><th className="p-3">Comentario</th><th className="p-3">Asesor</th><th className="p-3 text-right">Ingreso</th><th className="p-3 text-right">Egreso</th></tr></thead>
-        <tbody>{movements.map((movement) => <tr key={movement.id} className="border-t border-slate-100"><td className="whitespace-nowrap p-3">{movement.occurredAt.slice(0, 10)}</td><td className="p-3">{movement.categoryName || (movement.source === "desembolso" ? `Desembolso crédito #${movement.creditId}` : "Cobro de cuotas")}{movement.paymentBatchId && <p className="text-xs text-slate-500">Operación {movement.paymentBatchId.slice(0, 8)}</p>}</td><td className="max-w-64 break-words p-3">{movement.comment || "-"}</td><td className="p-3">{movement.createdByName}</td><td className="whitespace-nowrap p-3 text-right tabular-nums text-teal-700">{movement.direction === "ingreso" ? fmtMoney(movement.amount, selected.currency) : "-"}</td><td className="whitespace-nowrap p-3 text-right tabular-nums text-rose-700">{movement.direction === "egreso" ? fmtMoney(movement.amount, selected.currency) : "-"}</td></tr>)}</tbody>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-display text-lg font-bold">{selected.name}</h3><p className="text-sm text-slate-500">Saldo actual: <strong className={Number(selected.balance) < 0 ? "text-rose-700" : "text-slate-900"}>{fmtMoney(historyBalances?.accountId === selected.id ? historyBalances.balance : selected.balance, selected.currency)}</strong></p></div><button disabled={!selected.isActive} className="btn-primary disabled:opacity-40" onClick={() => setMovementOpen(true)}><Plus size={16} /> Nuevo movimiento</button></div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div><label htmlFor="history-from" className="lbl">Desde</label><input id="history-from" type="date" className="input !w-auto" value={from} max={to || undefined} onChange={(event) => changeDates(event.target.value, to)} /></div>
+        <div><label htmlFor="history-to" className="lbl">Hasta</label><input id="history-to" type="date" className="input !w-auto" value={to} min={from || undefined} onChange={(event) => changeDates(from, event.target.value)} /></div>
+        <button type="button" className="btn-ghost" disabled={!from && !to} onClick={() => changeDates("", "")}><X size={16} /> Limpiar filtros</button>
+      </div>
+      {!historyLoading && historyBalances?.accountId === selected.id && <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-600"><p>Saldo al inicio del período: <strong className="tabular-nums">{fmtMoney(historyBalances.openingBalance, selected.currency)}</strong></p><p>Saldo al cierre del período: <strong className="tabular-nums">{fmtMoney(historyBalances.closingBalance, selected.currency)}</strong></p></div>}
+      <div className="overflow-x-auto border-y border-slate-200 bg-white"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-slate-500"><tr><th className="p-3">Fecha</th><th className="p-3">Rubro / origen</th><th className="p-3">Comentario</th><th className="p-3">Asesor</th><th className="p-3 text-right">Ingreso</th><th className="p-3 text-right">Egreso</th><th className="p-3 text-right">Saldo</th></tr></thead>
+        <tbody>{movements.map((movement) => <tr key={movement.id} className="border-t border-slate-100"><td className="whitespace-nowrap p-3">{movement.occurredAt.slice(0, 10)}</td><td className="p-3">{movement.categoryName || (movement.source === "desembolso" ? `Desembolso crédito #${movement.creditId}` : "Cobro de cuotas")}{movement.paymentBatchId && <p className="text-xs text-slate-500">Operación {movement.paymentBatchId.slice(0, 8)}</p>}</td><td className="max-w-64 break-words p-3">{movement.comment || "-"}</td><td className="p-3">{movement.createdByName}</td><td className="whitespace-nowrap p-3 text-right tabular-nums text-teal-700">{movement.direction === "ingreso" ? fmtMoney(movement.amount, selected.currency) : "-"}</td><td className="whitespace-nowrap p-3 text-right tabular-nums text-rose-700">{movement.direction === "egreso" ? fmtMoney(movement.amount, selected.currency) : "-"}</td><td className={`whitespace-nowrap p-3 text-right font-bold tabular-nums ${Number(movement.balance) < 0 ? "text-rose-700" : "text-slate-900"}`}>{fmtMoney(movement.balance, selected.currency)}</td></tr>)}</tbody>
       </table>{historyLoading ? <p role="status" className="p-5 text-sm text-slate-500">Cargando movimientos...</p> : !movements.length && <p className="p-5 text-sm text-slate-500">Sin movimientos.</p>}</div>
     </section>}
     {editor && <AccountEditor key={editor === "new" ? "new" : editor.id} account={editor} onClose={() => setEditor(null)} onSaved={async () => { await onChanged(); setEditor(null); setSuccess("Cuenta guardada"); }} />}
-    {movementOpen && selected && <MovementEditor account={selected} onClose={() => setMovementOpen(false)} onSaved={async () => { await onChanged(); setMovementOpen(false); setHistoryLoading(true); setRevision((value) => value + 1); setSuccess("Movimiento registrado"); }} />}
+    {movementOpen && selected && <MovementEditor account={selected} onClose={() => setMovementOpen(false)} onSaved={async () => { await onChanged(); setMovementOpen(false); setMovements([]); setHistoryBalances(null); setHistoryLoading(true); setRevision((value) => value + 1); setSuccess("Movimiento registrado"); }} />}
   </div>;
 }
 

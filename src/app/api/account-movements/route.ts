@@ -3,13 +3,19 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { accountMovements, moneyAccounts, movementCategories, users } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
-import { centsToMoney, moneyToCents, parseMovementDate } from "@/lib/accounts";
+import { accountHistory, centsToMoney, moneyToCents, parseMovementDate } from "@/lib/accounts";
 
 export async function GET(req: Request) {
   const me = await getSessionUser();
   if (me?.role !== "asesor") return NextResponse.json({ error: "Solo asesores" }, { status: 403 });
-  const accountId = Number(new URL(req.url).searchParams.get("accountId"));
+  const params = new URL(req.url).searchParams;
+  const accountId = Number(params.get("accountId"));
   if (!Number.isInteger(accountId) || accountId <= 0) return NextResponse.json({ error: "Cuenta requerida" }, { status: 400 });
+  const from = params.get("from") || "";
+  const to = params.get("to") || "";
+  if ((from && !parseMovementDate(from)) || (to && !parseMovementDate(to)) || (from && to && from > to)) {
+    return NextResponse.json({ error: "Rango de fechas inválido: desde no puede ser posterior a hasta" }, { status: 400 });
+  }
   const movements = await db.select({
     id: accountMovements.id, accountId: accountMovements.accountId, categoryId: accountMovements.categoryId,
     direction: accountMovements.direction, amount: accountMovements.amount, occurredAt: accountMovements.occurredAt,
@@ -18,7 +24,7 @@ export async function GET(req: Request) {
   }).from(accountMovements).leftJoin(movementCategories, eq(accountMovements.categoryId, movementCategories.id))
     .innerJoin(users, eq(accountMovements.createdBy, users.id))
     .where(eq(accountMovements.accountId, accountId)).orderBy(desc(accountMovements.occurredAt), desc(accountMovements.id));
-  return NextResponse.json({ movements });
+  return NextResponse.json(accountHistory(movements, from, to));
 }
 
 export async function POST(req: Request) {

@@ -28,3 +28,30 @@ export function parseMovementDate(value: unknown): Date | null {
   const date = new Date(`${value}T12:00:00.000Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
 }
+
+export function accountHistory<T extends { id: number; direction: string; amount: string; occurredAt: Date | string }>(
+  movements: T[], from = "", to = "",
+) {
+  if ((from && !parseMovementDate(from)) || (to && !parseMovementDate(to)) || (from && to && from > to)) {
+    throw new Error("El rango de fechas es inválido: desde no puede ser posterior a hasta");
+  }
+  const chronological = [...movements].sort((left, right) =>
+    new Date(left.occurredAt).getTime() - new Date(right.occurredAt).getTime() || left.id - right.id);
+  let balance = 0;
+  let openingBalance = 0;
+  let closingBalance = 0;
+  const history: (T & { balance: string })[] = [];
+  for (const movement of chronological) {
+    const cents = moneyToCents(movement.amount);
+    if (cents === null || !["ingreso", "egreso"].includes(movement.direction)) throw new Error("Movimiento inválido");
+    balance += movement.direction === "ingreso" ? cents : -cents;
+    const date = new Date(movement.occurredAt).toISOString().slice(0, 10);
+    if (from && date < from) openingBalance = balance;
+    if (!to || date <= to) closingBalance = balance;
+    if ((!from || date >= from) && (!to || date <= to)) history.push({ ...movement, balance: centsToMoney(balance) });
+  }
+  return {
+    movements: history.reverse(), balance: centsToMoney(balance),
+    openingBalance: centsToMoney(openingBalance), closingBalance: centsToMoney(closingBalance),
+  };
+}
